@@ -1,0 +1,180 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  blankMonth, cashflow, debtStart, evalAmountExpr, extraChecks, fund, fundStart,
+  goalProgress, occ, payoff, planned, suggestCore, totals,
+} from '../js/math.js';
+import { detectDelimiter, fromCSV, normDate, toCSV } from '../js/csv.js';
+import { ds } from '../js/i18n.js';
+import { DEF_CATS, DCAT_DEF } from '../js/constants.js';
+
+function baseState() {
+  return {
+    settings: {
+      theme: 'auto',
+      rollover: false,
+      hub: 'home',
+      planSub: 'expenses',
+      forecastSub: 'cashflow',
+      categories: [...DEF_CATS],
+      dcats: DCAT_DEF.map((x) => ({ id: x.id, emoji: x.emoji, color: x.color, name: null, link: null })),
+      lang: 'en',
+      currency: 'USD',
+      dailyLine: null,
+      catColors: {},
+      favs: [],
+    },
+    months: {},
+  };
+}
+
+test('occ(): monthly clamps day 31 to Feb 28 and leap-year Feb 29', () => {
+  const nonLeap = occ({ freq: 'monthly', day1: 31 }, '2026-02');
+  assert.deepEqual(nonLeap.map(ds), ['2026-02-28']);
+
+  const leap = occ({ freq: 'monthly', day1: 31 }, '2028-02');
+  assert.deepEqual(leap.map(ds), ['2028-02-29']);
+});
+
+test('occ() & extraChecks(): biweekly finds 3-paycheck months accurately', () => {
+  const S = baseState();
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    incomes: [{ sid: 'inc1', name: 'Job', amount: 1800, freq: 'biweekly', date: '2026-05-01', recurring: true }],
+  };
+  const may = occ(S.months['2026-05'].incomes[0], '2026-05');
+  assert.deepEqual(may.map(ds), ['2026-05-01', '2026-05-15', '2026-05-29']);
+
+  const extras = extraChecks(S, '2026-05', 1);
+  assert.equal(extras.length, 1);
+  assert.equal(extras[0].c, 3);
+  assert.equal(extras[0].extra, 1800);
+});
+
+test('fund(), fundStart(), planned(): sinking fund catch-up math & post-due reset', () => {
+  const S = baseState();
+  const bill = {
+    sid: 'ins', name: 'Car insurance', cat: 'Fixed', amount: 600,
+    freq: 'every_n_months', term: 6, date: '2026-06-15',
+    fundBal: 100, fundAsOf: '2026-04', recurring: true, actual: null, paid: false, log: [],
+  };
+  S.months['2026-04'] = { ...blankMonth(), expenses: [bill] };
+  S.months['2026-05'] = { ...blankMonth(), expenses: [{ ...bill }] };
+  S.months['2026-06'] = { ...blankMonth(), expenses: [{ ...bill }] };
+  S.months['2026-07'] = { ...blankMonth(), expenses: [{ ...bill }] };
+
+  const fApr = fund(bill, '2026-04');
+  assert.equal(fApr.left, 2); // Apr, May, Jun => 3 months left incl. Apr
+  // Need 600 - 100 = 500 across 3 months => 166.67
+  assert.equal(planned(S, bill, '2026-04'), 166.67);
+  // In May, fundStart = 100 + 166.67 = 266.67
+  assert.equal(fundStart(S, bill, '2026-05'), 266.67);
+  // In July (after June due month paid $600), fund resets to ~0
+  assert.equal(fundStart(S, bill, '2026-07'), 0);
+});
+
+test('debtStart() & payoff(): rolls balance forward with interest and catches underpayment', () => {
+  const S = baseState();
+  const debt = {
+    sid: 'cc', name: 'Card', cat: 'Debt', amount: 200, freq: 'monthly',
+    debtBal: 1000, debtApr: 12, debtAsOf: '2026-01', actual: 200, paid: true, log: [],
+  };
+  S.months['2026-01'] = { ...blankMonth(), expenses: [debt] };
+  S.months['2026-02'] = { ...blankMonth(), expenses: [{ ...debt, actual: null, paid: false }] };
+
+  // After Jan: 1000 * 1.01 - 200 = 810
+  assert.equal(debtStart(S, debt, '2026-02'), 810);
+
+  // Underpayment (interest is $10/mo, paying $5/mo => never pays off)
+  assert.equal(payoff(1000, 12, 5), null);
+
+  // Normal payoff
+  const po = payoff(1000, 12, 200);
+  assert.ok(po && po.n > 0 && po.n <= 6);
+  assert.ok(po.int > 0);
+});
+
+test('goalProgress(): respects goalAsOf so updating saved balance later never double-counts', () => {
+  const S = baseState();
+  const jan = { sid: 'sav', name: 'Emergency', cat: 'Savings', amount: 200, freq: 'monthly', goalTarget: 5000, goalSaved: 1000, goalAsOf: '2026-01', actual: 200, log: [] };
+  const feb = { ...jan, actual: 200 };
+  // In March, user updates baseline before March to $1,500 (goalAsOf = '2026-03')
+  const mar = { ...jan, goalSaved: 1500, goalAsOf: '2026-03', actual: 250 };
+  S.months['2026-01'] = { ...blankMonth(), expenses: [jan] };
+  S.months['2026-02'] = { ...blankMonth(), expenses: [feb] };
+  S.months['2026-03'] = { ...blankMonth(), expenses: [mar] };
+
+  // Jan: 1000 + 200 = 1200
+  assert.equal(goalProgress(S, jan, '2026-01'), 1200);
+  // March with goalAsOf = 2026-03: 1500 + 250 = 1750 (NOT 1500 + 200 + 200 + 250 = 2150!)
+  assert.equal(goalProgress(S, mar, '2026-03'), 1750);
+});
+
+test('suggestCore() & cashflow(): assigns bills before due dates and detects overdraft dip', () => {
+  const S = baseState();
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    startBal: 100,
+    incomes: [{ sid: 'inc1', name: 'Job', amount: 1500, freq: 'twice_monthly', day1: 1, day2: 15, recurring: true }],
+    expenses: [
+      { sid: 'rent', name: 'Rent', cat: 'Fixed', amount: 1200, freq: 'monthly', day1: 5, recurring: true, actual: null, paid: false, log: [] },
+      { sid: 'util', name: 'Utilities', cat: 'Fixed', amount: 400, freq: 'monthly', day1: 20, recurring: true, actual: null, paid: false, log: [] },
+    ],
+    daily: [{ id: 'd1', date: '2026-05-03', amt: 500, cat: 'groceries', note: 'Big shop' }],
+  };
+
+  const count = suggestCore(S, '2026-05');
+  assert.equal(count, 2);
+  // Rent (due May 5) should be assigned to May 1 paycheck (inc1#1)
+  assert.equal(S.months['2026-05'].alloc.rent['inc1#1'], 1200);
+  // Utilities (due May 20) should be assigned to May 15 paycheck (inc1#2)
+  assert.equal(S.months['2026-05'].alloc.util['inc1#2'], 400);
+
+  const cf = cashflow(S, '2026-05', 100);
+  // May 1: 100 + 1500 = 1600; May 3: -500 = 1100; May 5: -1200 = -100 (overdraft!)
+  assert.equal(cf.low.v, -100);
+  assert.equal(ds(cf.low.t), '2026-05-05');
+  // End of month: -100 + 1500 (May 15) - 400 (May 20) = 1000
+  assert.equal(cf.end, 1000);
+});
+
+test('evalAmountExpr(): evaluates safe math expressions and rejects invalid inputs', () => {
+  assert.deepEqual(evalAmountExpr('48.50 / 2'), { ok: true, value: 24.25, isExpr: true });
+  assert.deepEqual(evalAmountExpr('(10 + 5.5) * 2'), { ok: true, value: 31, isExpr: true });
+  assert.deepEqual(evalAmountExpr('12,50'), { ok: true, value: 12.5, isExpr: false });
+  assert.deepEqual(evalAmountExpr('$19.99 + 5'), { ok: true, value: 24.99, isExpr: true });
+  assert.equal(evalAmountExpr('10 / 0').ok, false);
+  assert.equal(evalAmountExpr('alert(1)').ok, false);
+  assert.equal(evalAmountExpr('').ok, false);
+});
+
+test('CSV round-trip + European semicolon & DD/MM/YYYY import + formula injection escaping', () => {
+  const S = baseState();
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    startBal: 500,
+    incomes: [{ sid: 'i1', name: '=HYPERLINK("bad")', amount: 2000, freq: 'monthly', day1: 1, date: '', recurring: true, notes: '' }],
+    expenses: [{ sid: 'e1', name: 'Rent', cat: 'Fixed', amount: 1100, freq: 'monthly', day1: 1, date: '', recurring: true, actual: 1100, paid: true, goalTarget: null, goalSaved: null, goalAsOf: null, tags: ['Home'], log: [{ id: 'l1', date: '2026-05-01', amt: 1100, note: 'Wire' }], notes: '' }],
+    daily: [{ id: 'd1', date: '2026-05-14', amt: 15.75, cat: 'eating', note: 'Lunch' }],
+  };
+
+  const csv = toCSV(S, ['2026-05']);
+  assert.ok(csv.includes("'=HYPERLINK")); // formula injection escaped on export
+  const back = fromCSV(csv);
+  assert.equal(back.months['2026-05'].incomes[0].name, '=HYPERLINK("bad")'); // unescaped cleanly on import
+  assert.equal(back.months['2026-05'].expenses[0].log[0].amt, 1100);
+  assert.equal(back.months['2026-05'].daily[0].date, '2026-05-14');
+
+  // European semicolon-delimited CSV with DD/MM/YYYY dates & decimal comma
+  const euCsv = [
+    'record;month;id;name;category;frequency;amount;spend_date;value;notes',
+    'daily;05/05/2026;coffee;Café;;; ;25/05/2026;4,50;Desayuno',
+  ].join('\r\n');
+  assert.equal(detectDelimiter(euCsv), ';');
+  const parsedEu = fromCSV(euCsv, { lang: 'es' });
+  assert.ok(parsedEu.months['2026-05']);
+  assert.equal(parsedEu.months['2026-05'].daily[0].date, '2026-05-25');
+  assert.equal(parsedEu.months['2026-05'].daily[0].amt, 4.5);
+  assert.equal(normDate('25/05/2026', true), '2026-05-25');
+});

@@ -1,0 +1,215 @@
+/* Hub 5: Insights — Multi-month interactive reports, daily breakdown, category deep-dive, summary */
+import {
+  addM, catOpt, esc, fm, getLang, kLabel, kShort, L, lDate, moN, pd, plural, r2, sDate, shortF, tc,
+} from '../i18n.js';
+import {
+  catColor, dailyMap, dcName, dcOf, debtStart, fund, fundStart, getMonth, goalProgress,
+  hasAny, linkSid, monthlyAvg, payoff, totals,
+} from '../math.js';
+import { Store } from '../storage.js';
+import { emptyCard } from './home.js';
+
+export const InsightsUI = {
+  repN: 6,
+  repCat: '',
+};
+
+const UNB = '__daily';
+const catLabel = (c) => (c === UNB ? L('Daily, no budget line', 'Diario sin partida') : tc(c));
+const catCol2 = (S, c) => (c === UNB ? '#7d8790' : catColor(S, c));
+
+function dailyReport(ks) {
+  const S = Store.S;
+  const lang = getLang();
+  const per = ks.map((x) => ({ x, D: dailyMap(S, x, Store.memo) }));
+  if (!per.some((p) => p.D.n)) return '';
+  const ids = S.settings.dcats.map((d) => d.id).filter((id) => per.some((p) => p.D.byCat[id]));
+  for (const p of per) for (const id in p.D.byCat) if (!ids.includes(id)) ids.push(id);
+  const tot = (id) => per.reduce((s, p) => s + (p.D.byCat[id]?.sum || 0), 0);
+  const all = per.reduce((s, p) => s + p.D.total, 0);
+  ids.sort((a, b) => tot(b) - tot(a));
+  const mx = Math.max(1, ...ids.map(tot));
+  return `<section class="sect"><div class="secthead"><h2>📅 ${L('Daily spending by category', 'Gastos diarios por categoría')}</h2><span class="mute">${fm(all)} ${L('in', 'en')} ${per.reduce((s, p) => s + p.D.n, 0)} ${L('entries', 'gastos')}</span></div>
+    <div class="bars">${ids.map((id) => { const dc = dcOf(S, id); const v = tot(id); return `<div class="brow"><span><span aria-hidden="true">${esc(dc.emoji)}</span> ${esc(dcName(dc, lang))}</span><div class="track"><i style="width:${(v / mx) * 100}%;background:${esc(dc.color)}"></i></div><small>${fm(v)} · ${all ? Math.round((v / all) * 100) : 0}%</small></div>`; }).join('')}</div>
+    ${ks.length > 1 ? `<div class="scroll" style="margin-top:18px"><table class="rtab"><thead><tr><th>${L('Daily category', 'Categoría diaria')}</th>${ks.map((x) => `<th class="num">${esc(kShort(x))}</th>`).join('')}<th class="num">${L('Average', 'Promedio')}</th></tr></thead><tbody>
+    ${ids.map((id) => { const dc = dcOf(S, id); return `<tr><td><span aria-hidden="true">${esc(dc.emoji)}</span> ${esc(dcName(dc, lang))}</td>${per.map((p) => `<td class="num">${p.D.byCat[id] ? fm(p.D.byCat[id].sum) : '<span class="mute">—</span>'}</td>`).join('')}<td class="num"><b>${fm(tot(id) / ks.length)}</b></td></tr>`; }).join('')}
+    <tr class="tot"><td>${L('Total', 'Total')}</td>${per.map((p) => `<td class="num">${fm(p.D.total)}</td>`).join('')}<td class="num">${fm(all / ks.length)}</td></tr></tbody></table></div>` : ''}</section>`;
+}
+
+function catDetail(ks) {
+  const S = Store.S;
+  const lang = getLang();
+  const per = ks.map((x) => ({ x, T: totals(S, x, Store.memo) }));
+  const tagUse = new Set();
+  const all = new Set();
+  for (const { T } of per) {
+    for (const it of T.its) {
+      all.add(it.e.cat);
+      (it.e.tags || []).forEach((t) => { all.add(t); tagUse.add(t); });
+    }
+  }
+  const cats = S.settings.categories.filter((c) => all.has(c)).concat([...all].filter((c) => !S.settings.categories.includes(c)));
+  if (!cats.length) return '';
+  if (!InsightsUI.repCat || !cats.includes(InsightsUI.repCat)) InsightsUI.repCat = cats.find((c) => tagUse.has(c)) || cats[0];
+  const C = InsightsUI.repCat;
+  const has = (e) => e.cat === C || (e.tags || []).includes(C);
+
+  const items = {};
+  const months = [];
+  const buys = [];
+  let total = 0;
+  let spendAll = 0;
+  let incAll = 0;
+
+  for (const { x, T } of per) {
+    let mp = 0; let ma = 0; let mt = 0;
+    incAll += T.income;
+    for (const it of T.its) {
+      const v = it.act ?? it.plan;
+      spendAll += v;
+      if (!has(it.e)) continue;
+      const key = (it.virtual ? 'next:' : '') + it.e.sid;
+      const row = items[key] || (items[key] = { it, name: it.virtual ? it.e.name + L(' (set aside early)', ' (apartado antes)') : it.e.name, months: {}, total: 0 });
+      row.it = it;
+      row.months[x] = { v, plan: it.plan, act: it.act, paid: it.e.paid, est: it.act == null };
+      row.total += v;
+      mp += it.plan;
+      if (it.act != null) ma += it.act;
+      mt += v;
+      if (!it.virtual) {
+        for (const b of it.e.log || []) buys.push({ x, d: pd(b.date), name: it.e.name, note: b.note, amt: +b.amt || 0 });
+        for (const b of S.months[x]?.daily || []) {
+          if (linkSid(S, x, b.cat) === it.e.sid) {
+            const dc = dcOf(S, b.cat);
+            buys.push({ x, d: pd(b.date), name: `${dc.emoji} ${dcName(dc, lang)}`, note: b.note, amt: +b.amt || 0 });
+          }
+        }
+      }
+    }
+    months.push({ x, plan: r2(mp), act: r2(ma), tot: r2(mt) });
+    total += mt;
+  }
+
+  total = r2(total);
+  const avg = r2(total / ks.length);
+  const share = spendAll > 0 ? Math.round((total / spendAll) * 100) : 0;
+  const ofInc = incAll > 0 ? Math.round((total / incAll) * 100) : 0;
+  const rows = Object.values(items).sort((a, b) => b.total - a.total);
+  const mx = Math.max(1, ...months.map((m) => Math.max(m.plan, m.tot)));
+  const sel = `<select data-repcat="1" aria-label="${L('Category', 'Categoría')}">${cats.map((c) => catOpt(c, C)).join('')}</select>`;
+
+  const detail = (it) => {
+    const e = it.e;
+    const k = ks[ks.length - 1];
+    const bits = [];
+    bits.push(e.freq === 'every_n_months' ? L(`every ${e.term} months`, `cada ${e.term} meses`) : shortF()[e.freq].toLowerCase());
+    const d = it.dates.filter((x) => x != null);
+    if (d.length) bits.push(L('due ', 'vence ') + d.map(sDate).join(L(' & ', ' y ')));
+    if (e.freq === 'every_n_months') {
+      const f = fund(e, k);
+      if (f) bits.push(L('next due ', 'próximo pago ') + lDate(f.due));
+      if (e.fundBal != null) bits.push(L('fund has ', 'el fondo tiene ') + fm(fundStart(S, e, k, Store.memo)));
+    }
+    if (e.debtBal != null) {
+      const B = debtStart(S, e, k, Store.memo);
+      const po = payoff(B, e.debtApr, monthlyAvg(e));
+      bits.push(L(`owe ${fm(B)} at ${+e.debtApr || 0}%`, `debes ${fm(B)} al ${+e.debtApr || 0}%`));
+      if (po) bits.push(L('paid off ', 'pagada en ') + kShort(addM(k, Math.max(0, po.n - 1))));
+    }
+    if (e.goalTarget > 0) bits.push(L(`goal ${fm(goalProgress(S, e, k, Store.memo))} of ${fm(e.goalTarget)}`, `meta ${fm(goalProgress(S, e, k, Store.memo))} de ${fm(e.goalTarget)}`));
+    if (e.cat !== C) bits.push(L('main category ', 'categoría principal ') + tc(e.cat));
+    const other = (e.tags || []).filter((t) => t !== C);
+    if (other.length) bits.push(L('also ', 'también ') + other.map(tc).join(', '));
+    return esc(bits.join(' · '));
+  };
+
+  const tbl = rows.length
+    ? `<div class="scroll"><table class="rtab cd"><thead><tr><th>${L('Expense', 'Gasto')}</th>${ks.map((x) => `<th class="num">${esc(kShort(x))}</th>`).join('')}<th class="num">${L('Total', 'Total')}</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td><b>${esc(r.name)}</b><div class="mute cdx">${detail(r.it)}</div></td>${ks.map((x) => { const c = r.months[x]; return `<td class="num">${c ? `${c.est ? `<span class="mute">${fm(c.v)}</span>` : fm(c.v)}${c.paid ? `<div class="cdp ok">${L('paid', 'pagado')}</div>` : ''}` : '<span class="mute">—</span>'}</td>`; }).join('')}<td class="num"><b>${fm(r.total)}</b></td></tr>`).join('')}
+      <tr class="tot"><td>${L('Total', 'Total')}</td>${months.map((m) => `<td class="num">${fm(m.tot)}</td>`).join('')}<td class="num">${fm(total)}</td></tr></tbody></table></div>
+      <p class="mute" style="font-size:13px">${L('Grey amounts are planned. Dark amounts are what you actually spent.', 'Los montos en gris son previstos. Los oscuros son lo que gastaste de verdad.')}</p>`
+    : `<p class="emptyline">${L('Nothing in this category in these months.', 'Nada en esta categoría en estos meses.')}</p>`;
+
+  buys.sort((a, b) => (b.d ?? 0) - (a.d ?? 0));
+  const bl = buys.length
+    ? `<h3 class="cdh">${L('Logged purchases', 'Compras registradas')} <span class="mute">${buys.length} · ${fm(buys.reduce((s, b) => s + b.amt, 0))}</span></h3><ul class="dated">${buys.slice(0, 50).map((b) => `<li><span class="mute">${b.d != null ? sDate(b.d) : esc(kShort(b.x))}</span><span>${esc(b.name)}${b.note ? ` <span class="mute">· ${esc(b.note)}</span>` : ''}</span><span class="num">${fm(b.amt)}</span></li>`).join('')}</ul>${buys.length > 50 ? `<p class="mute" style="font-size:13px">${L('Showing the 50 most recent.', 'Mostrando las 50 más recientes.')}</p>` : ''}`
+    : '';
+
+  return `<section class="sect cdsec" id="catdetail"><div class="secthead"><h2>${L('Category details', 'Detalle por categoría')}</h2><label class="cdsel">${L('Show', 'Ver')} ${sel}</label></div>
+    <div class="figs cf3 f4"><div class="fig"><b>${fm(total)}</b><span>${esc(tc(C))} · ${moN(ks.length)}</span></div><div class="fig"><b>${fm(avg)}</b><span>${L('Average per month', 'Promedio por mes')}</span></div><div class="fig"><b>${share}%</b><span>${L(`Of your spending · ${ofInc}% of income`, `De tu gasto · ${ofInc}% del ingreso`)}</span></div><div class="fig"><b>${rows.length}</b><span>${plural(rows.length, 'Expense', 'Expenses', 'Gasto', 'Gastos')} ${L('in', 'en')} ${esc(tc(C))}</span></div></div>
+    ${ks.length > 1 ? `<div class="bars" style="margin-top:20px">${months.map((m) => `<div class="brow"><span>${esc(kShort(m.x))}</span><div class="track"><i class="plan" style="width:${(m.plan / mx) * 100}%;background:${catColor(S, C)}"></i><i style="width:${(m.tot / mx) * 100}%;background:${catColor(S, C)}"></i></div><small>${fm(m.tot)}${m.plan !== m.tot ? ` · ${L('planned', 'previsto')} ${fm(m.plan)}` : ''}</small></div>`).join('')}</div>` : ''}
+    <div style="margin-top:20px">${tbl}</div>${bl}</section>`;
+}
+
+export function vInsights() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const ks = [];
+  for (let j = InsightsUI.repN - 1; j >= 0; j--) {
+    const x = addM(cur, -j);
+    if (hasAny(S.months[x])) ks.push(x);
+  }
+  const nav = `<div class="row"><div class="fchips" role="group">${[3, 6, 12].map((n) => `<button class="fchip" data-rep="${n}" aria-pressed="${InsightsUI.repN === n}">${L(`${n} months`, `${n} meses`)}</button>`).join('')}</div><button class="btn small" data-act="summary">🖨 ${L('One-page summary', 'Resumen PDF')}</button></div>`;
+  if (!ks.length) return `<div class="secthead"><h2>${L('Insights', 'Informes')}</h2>${nav}</div>${emptyCard()}`;
+
+  const rows = ks.map((x) => {
+    const T = totals(S, x, Store.memo);
+    let spent = 0; let saved = 0; let est = 0;
+    const cat = {};
+    for (const it of T.its) {
+      const v = it.act ?? it.plan;
+      spent += v;
+      if (it.act == null && it.plan > 0) est++;
+      cat[it.e.cat] = (cat[it.e.cat] || 0) + v;
+      if (it.e.cat === 'Savings') saved += v;
+    }
+    if (T.loose > 0.004) { spent += T.loose; cat[UNB] = T.loose; }
+    return { x, inc: T.income, plan: T.plan, spent: r2(spent), saved: r2(saved), cat, est };
+  });
+
+  const mx = Math.max(1, ...rows.map((r) => Math.max(r.inc, r.spent, r.plan)));
+  const cols = rows.map((r) => `<button type="button" class="rcol" data-rcol="1" data-label="${esc(kLabel(r.x))}" data-inc="${r.inc}" data-plan="${r.plan}" data-spent="${r.spent}" aria-pressed="false"><div class="rbars"><i class="ri" style="height:${(r.inc / mx) * 100}%"></i><i class="rp" style="height:${(r.plan / mx) * 100}%"></i><i class="rs${r.spent > r.inc ? ' over' : ''}" style="height:${(r.spent / mx) * 100}%"></i></div><span>${esc(kShort(r.x).replace(' 20', ' ’'))}</span></button>`).join('');
+  const cats = [...new Set(rows.flatMap((r) => Object.keys(r.cat)))].sort((a, b) => (a === UNB ? 999 : S.settings.categories.indexOf(a)) - (b === UNB ? 999 : S.settings.categories.indexOf(b)));
+  const avg = (c) => r2(rows.reduce((s, r) => s + (r.cat[c] || 0), 0) / rows.length);
+
+  const tbl = `<div class="scroll"><table class="rtab"><thead><tr><th>${L('Category', 'Categoría')}</th>${rows.map((r) => `<th class="num">${esc(kShort(r.x))}</th>`).join('')}<th class="num">${L('Average', 'Promedio')}</th></tr></thead><tbody>
+    ${cats.map((c) => `<tr><td><i class="dot" style="background:${catCol2(S, c)}"></i> ${esc(catLabel(c))}</td>${rows.map((r) => `<td class="num">${r.cat[c] ? fm(r.cat[c]) : '<span class="mute">—</span>'}</td>`).join('')}<td class="num"><b>${fm(avg(c))}</b></td></tr>`).join('')}
+    <tr class="tot"><td>${L('Total spent', 'Total gastado')}</td>${rows.map((r) => `<td class="num">${fm(r.spent)}</td>`).join('')}<td class="num">${fm(r2(rows.reduce((s, r) => s + r.spent, 0) / rows.length))}</td></tr>
+    <tr class="tot"><td>${L('Income', 'Ingresos')}</td>${rows.map((r) => `<td class="num">${fm(r.inc)}</td>`).join('')}<td class="num">${fm(r2(rows.reduce((s, r) => s + r.inc, 0) / rows.length))}</td></tr>
+    <tr class="tot"><td>${L('Left over', 'Sobrante')}</td>${rows.map((r) => { const v = r2(r.inc - r.spent); return `<td class="num ${v < 0 ? 'bad' : ''}">${fm(v)}</td>`; }).join('')}<td class="num">${fm(r2(rows.reduce((s, r) => s + r.inc - r.spent, 0) / rows.length))}</td></tr></tbody></table></div>`;
+
+  let cum = 0;
+  const sv = rows.map((r) => ({ x: r.x, v: (cum = r2(cum + r.saved)) }));
+  const smx = Math.max(1, ...sv.map((r) => r.v));
+  const goals = getMonth(S, cur).expenses.filter((e) => e.goalTarget > 0).map((e) => {
+    const g = goalProgress(S, e, cur, Store.memo);
+    const pc = Math.min(100, (g / e.goalTarget) * 100);
+    return `<div class="brow"><span>${esc(e.name)}</span><div class="track"><i style="width:${pc}%;background:${catColor(S, 'Savings')}"></i></div><small>${fm(g)} ${L('of', 'de')} ${fm(e.goalTarget)}</small></div>`;
+  }).join('');
+  const totSpent = rows.reduce((s, r) => s + r.spent, 0);
+  const totInc = rows.reduce((s, r) => s + r.inc, 0);
+  const rate = totInc > 0 ? Math.round((rows.reduce((s, r) => s + r.saved, 0) / totInc) * 100) : 0;
+  const topCat = cats.filter((c) => c !== 'Savings').sort((a, b) => avg(b) - avg(a))[0];
+  const estN = rows.reduce((s, r) => s + r.est, 0);
+
+  return `<div class="secthead"><h2>${L('Insights', 'Informes')} · ${ks.length === 1 ? kLabel(ks[0]) : `${kShort(ks[0])} – ${kShort(ks[ks.length - 1])}`}</h2>${nav}</div>
+    <div class="figs cf3 f4"><div class="fig"><b>${fm(totInc / rows.length)}</b><span>${L('Average income', 'Ingreso promedio')}</span></div><div class="fig"><b>${fm(totSpent / rows.length)}</b><span>${L('Average spent', 'Gasto promedio')}</span></div><div class="fig"><b>${rate}%</b><span>${L('Of income saved', 'Del ingreso ahorrado')}</span></div><div class="fig"><b>${topCat ? esc(catLabel(topCat)) : '—'}</b><span>${L('Biggest spending category', 'Mayor categoría de gasto')}</span></div></div>
+    <section class="sect"><div class="secthead"><h2>${L('Income, planned and spent', 'Ingresos, previsto y gastado')}</h2><ul class="legend" style="margin:0"><li><i class="dot" style="background:var(--acc)"></i>${L('Income', 'Ingresos')}</li><li><i class="dot" style="background:var(--panel2);outline:1px solid var(--rule)"></i>${L('Planned', 'Previsto')}</li><li><i class="dot" style="background:#c08a2b"></i>${L('Spent', 'Gastado')}</li></ul></div>
+      <div class="rchart">${cols}</div>
+      <div class="chart-readout" id="repReadout"></div>
+    </section>
+    <section class="sect"><div class="secthead"><h2>${L('Spending by category', 'Gasto por categoría')}</h2></div>${tbl}<p class="mute" style="font-size:13px">${L('Uses what you actually spent where you entered it, and the planned amount otherwise', 'Usa lo que gastaste de verdad donde lo anotaste, y lo previsto en el resto')}${estN ? L(` (${estN} item${estN > 1 ? 's' : ''} still on planned amounts)`, ` (${estN} partida${estN > 1 ? 's' : ''} aún con lo previsto)`) : ''}.</p></section>
+    ${dailyReport(ks)}
+    ${catDetail(ks)}
+    ${(() => {
+      const tagged = new Set();
+      const tot = {};
+      for (const x of ks) for (const it of totals(S, x, Store.memo).its) { const v = it.act ?? it.plan; for (const c of new Set([it.e.cat, ...(it.e.tags || [])])) { tot[c] = (tot[c] || 0) + v; if (c !== it.e.cat) tagged.add(c); } }
+      if (!tagged.size) return '';
+      const list = Object.entries(tot).sort((a, b) => b[1] - a[1]);
+      const mx2 = Math.max(1, ...list.map((x) => x[1]));
+      return `<section class="sect"><div class="secthead"><h2>${L('Including extra categories', 'Incluyendo categorías extra')}</h2><span class="mute">${L('average per month', 'promedio por mes')}</span></div><div class="bars">${list.map(([c, v]) => `<div class="brow"><span>${esc(tc(c))}</span><div class="track"><i style="width:${(v / mx2) * 100}%;background:${catColor(S, c)}"></i></div><small>${fm(v / ks.length)}${tagged.has(c) ? ' · ' + L('includes tagged items', 'incluye etiquetados') : ''}</small></div>`).join('')}</div><p class="mute" style="font-size:13px">${L('Each expense counts toward its main category and every extra category it’s tagged with, so these add up to more than you spent.', 'Cada gasto cuenta para su categoría principal y para cada categoría extra con la que está etiquetado, así que suman más de lo gastado.')}</p></section>`;
+    })()}
+    <div class="grid2 sect"><section><div class="secthead"><h2>${L('Savings over time', 'Ahorro en el tiempo')}</h2></div><div class="bars">${sv.map((r) => `<div class="brow"><span>${esc(kShort(r.x))}</span><div class="track"><i style="width:${(r.v / smx) * 100}%;background:${catColor(S, 'Savings')}"></i></div><small>${fm(r.v)} ${L('total', 'total')}</small></div>`).join('')}</div><p class="mute" style="font-size:13px">${L('Running total of everything put in Savings over these months.', 'Total acumulado de todo lo puesto en Ahorro en estos meses.')}</p></section>
+    <section><div class="secthead"><h2>${L('Goals', 'Metas')}</h2></div>${goals ? `<div class="bars">${goals}</div>` : `<p class="mute">${L('Set a goal on a Savings item to track it here.', 'Fija una meta en una partida de Ahorro para verla aquí.')}</p>`}</section></div>`;
+}

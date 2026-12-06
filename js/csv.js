@@ -1,0 +1,295 @@
+/* Pure CSV import/export with European semicolon delimiter & DD/MM/YYYY auto-detection */
+import { EXP_KEYS, INC_KEYS } from './constants.js';
+import { uid } from './i18n.js';
+import { blankMonth, dcName, dcOf, hasAny } from './math.js';
+
+export const COLS = [
+  'record', 'month', 'id', 'name', 'category', 'frequency', 'amount', 'day1', 'day2', 'date',
+  'term_months', 'recurring', 'actual', 'paid', 'goal_target', 'goal_saved', 'goal_saved_month',
+  'pay_from_last_month', 'debt_balance', 'debt_apr', 'debt_balance_month', 'fund_balance',
+  'fund_balance_month', 'also_categories', 'start_balance', 'spend_date', 'paycheck', 'value', 'notes',
+];
+
+const cell = (v, text) => {
+  let s = v == null ? '' : String(v);
+  if (text && /^[=+\-@]/.test(s)) s = "'" + s;
+  return /[",\r\n;]/.test(s) || /^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+export function toCSV(S, keys) {
+  const lang = S.settings?.lang || 'en';
+  const out = [COLS.join(',')];
+  const row = (o) => out.push(COLS.map((c) => cell(o[c], ['name', 'category', 'notes'].includes(c))).join(','));
+  row({ record: 'setting', name: 'rollover', value: S.settings.rollover ? 'true' : 'false' });
+  if (S.settings.dailyLine) row({ record: 'setting', name: 'daily_line', value: S.settings.dailyLine });
+  S.settings.categories.forEach((c) => row({ record: 'category', name: c }));
+  S.settings.dcats.forEach((dc) => row({
+    record: 'daily_category',
+    id: dc.id,
+    name: dc.name || '',
+    category: dc.emoji,
+    value: dc.color,
+    paycheck: dc.link || '',
+    amount: dc.limit ?? '',
+  }));
+  S.settings.favs.forEach((f) => row({ record: 'favorite', id: f.cat, value: f.amt, notes: f.note }));
+
+  for (const k of keys) {
+    const m = S.months[k];
+    if (!hasAny(m)) continue;
+    m.incomes.forEach((i) => row({
+      record: 'income', month: k, id: i.sid, name: i.name, frequency: i.freq, amount: i.amount,
+      day1: ['monthly', 'twice_monthly'].includes(i.freq) ? i.day1 : '',
+      day2: i.freq === 'twice_monthly' ? i.day2 : '',
+      date: i.date, recurring: i.recurring ? 'true' : 'false', notes: i.notes,
+    }));
+    m.expenses.forEach((e) => row({
+      record: 'expense', month: k, id: e.sid, name: e.name, category: e.cat, frequency: e.freq, amount: e.amount,
+      day1: e.day1 ?? '', day2: e.day2 ?? '', date: e.date, term_months: e.term ?? '',
+      recurring: e.recurring ? 'true' : 'false', actual: e.actual ?? '', paid: e.paid ? 'true' : 'false',
+      goal_target: e.goalTarget ?? '', goal_saved: e.goalSaved ?? '', goal_saved_month: e.goalAsOf ?? '',
+      pay_from_last_month: e.ahead ? 'true' : '',
+      debt_balance: e.debtBal ?? '', debt_apr: e.debtApr ?? '', debt_balance_month: e.debtAsOf ?? '',
+      fund_balance: e.fundBal ?? '', fund_balance_month: e.fundAsOf ?? '',
+      also_categories: (e.tags || []).join(' | '), notes: e.notes,
+    }));
+    m.expenses.forEach((e) => (e.log || []).forEach((x) => row({
+      record: 'spend', month: k, id: e.sid, spend_date: x.date, value: x.amt, notes: x.note,
+    })));
+    (m.daily || []).forEach((x) => row({
+      record: 'daily', month: k, id: x.cat, name: dcName(dcOf(S, x.cat), lang), spend_date: x.date, value: x.amt, notes: x.note,
+    }));
+    if (m.startBal != null) row({ record: 'start_balance', month: k, start_balance: m.startBal });
+    for (const key in m.over) row({ record: 'paycheck_override', month: k, paycheck: key, value: m.over[key] });
+    for (const sid in m.alloc) {
+      for (const key in m.alloc[sid]) row({ record: 'assignment', month: k, id: sid, paycheck: key, value: m.alloc[sid][key] });
+    }
+  }
+  return out.join('\r\n') + '\r\n';
+}
+
+/* Auto-detects comma vs semicolon delimiter from the header line */
+export function detectDelimiter(text) {
+  const firstLine = (text.split(/\r?\n/, 1)[0] || '').replace(/"[^"]*"/g, '');
+  const commas = (firstLine.match(/,/g) || []).length;
+  const semis = (firstLine.match(/;/g) || []).length;
+  return semis > commas ? ';' : ',';
+}
+
+export function parseCSV(t, delim = detectDelimiter(t)) {
+  const rows = [];
+  let row = [];
+  let f = '';
+  let q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) {
+      if (c === '"') {
+        if (t[i + 1] === '"') { f += '"'; i++; }
+        else q = false;
+      } else {
+        f += c;
+      }
+    } else if (c === '"') {
+      q = true;
+    } else if (c === delim) {
+      row.push(f);
+      f = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && t[i + 1] === '\n') i++;
+      row.push(f);
+      rows.push(row);
+      row = [];
+      f = '';
+    } else {
+      f += c;
+    }
+  }
+  if (f !== '' || row.length) { row.push(f); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim() !== ''));
+}
+
+const MABBR = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MABBR_ES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+/* Detects whether slash dates in a file are DD/MM/YYYY (true) or MM/DD/YYYY (false) */
+export function detectDMY(rows, colIndices, fallbackDMY = false) {
+  let dmyEvidence = 0;
+  let mdyEvidence = 0;
+  for (const r of rows) {
+    for (const idx of colIndices) {
+      if (idx < 0) continue;
+      const m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(String(r[idx] ?? '').trim());
+      if (!m) continue;
+      const a = +m[1];
+      const b = +m[2];
+      if (a > 12 && b <= 12) dmyEvidence++;
+      else if (b > 12 && a <= 12) mdyEvidence++;
+    }
+  }
+  if (dmyEvidence > mdyEvidence) return true;
+  if (mdyEvidence > dmyEvidence) return false;
+  return fallbackDMY;
+}
+
+export function normMonth(s, dmy = false) {
+  s = String(s || '').trim();
+  let m;
+  if ((m = /^(\d{4})-(\d{1,2})(-\d{1,2})?$/.exec(s))) return `${m[1]}-${m[2].padStart(2, '0')}`;
+  if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(s))) {
+    const yr = m[3].length === 2 ? '20' + m[3] : m[3];
+    const mo = dmy ? m[2] : m[1];
+    return `${yr}-${mo.padStart(2, '0')}`;
+  }
+  if ((m = /^([a-z]{3})[a-z]*[-\s](\d{2,4})$/i.exec(s))) {
+    const a = m[1].toLowerCase();
+    let i = MABBR.indexOf(a);
+    if (i < 0) i = MABBR_ES.indexOf(a);
+    if (i >= 0) return `${m[2].length === 2 ? '20' + m[2] : m[2]}-${String(i + 1).padStart(2, '0')}`;
+  }
+  return null;
+}
+
+export function normDate(s, dmy = false) {
+  s = String(s || '').trim();
+  let m;
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(s))) {
+    const yr = m[3].length === 2 ? '20' + m[3] : m[3];
+    const mo = dmy ? m[2] : m[1];
+    const dy = dmy ? m[1] : m[2];
+    return `${yr}-${mo.padStart(2, '0')}-${dy.padStart(2, '0')}`;
+  }
+  return '';
+}
+
+export function fromCSV(text, { lang = 'en' } = {}) {
+  const L = (en, es) => (lang === 'es' ? es : en);
+  const clean = text.replace(/^\uFEFF/, '');
+  const delim = detectDelimiter(clean);
+  const rows = parseCSV(clean, delim);
+  if (!rows.length) throw new Error(L('That file is empty.', 'Ese archivo está vacío.'));
+  const h = rows[0].map((x) => x.trim().toLowerCase());
+  if (!h.includes('record')) {
+    throw new Error(L(
+      'This doesn’t look like an export from this planner. The first row needs a “record” column.',
+      'Esto no parece una exportación de este planificador. La primera fila necesita una columna “record”.'
+    ));
+  }
+  const body = rows.slice(1);
+  const dmy = detectDMY(body, [h.indexOf('date'), h.indexOf('spend_date'), h.indexOf('month')], delim === ';' || lang === 'es');
+  const g = (r, n) => { const i = h.indexOf(n); return i < 0 ? '' : String(r[i] ?? '').trim(); };
+  const txt = (v) => (v.startsWith("'") && /^'[=+\-@]/.test(v) ? v.slice(1) : v);
+  const num = (v) => {
+    v = v.replace(/[$€\s]/g, '');
+    // European decimal comma (e.g. "1234,56" or "1.234,56") when semicolon-delimited
+    if (delim === ';' && /,\d{1,2}$/.test(v)) v = v.replace(/\./g, '').replace(',', '.');
+    else v = v.replace(/,/g, '');
+    if (/^\(.*\)$/.test(v)) v = '-' + v.slice(1, -1);
+    return v === '' || !isFinite(+v) ? null : +v;
+  };
+  const bool = (v) => /^(true|yes|y|1|sí|si)$/i.test(v);
+
+  const out = { months: {}, categories: [], settings: {}, dcats: [], favs: [] };
+  let n = 0;
+
+  for (const r of body) {
+    const rec = g(r, 'record').toLowerCase();
+    if (rec === 'setting') { out.settings[g(r, 'name')] = g(r, 'value'); continue; }
+    if (rec === 'category') { const c = txt(g(r, 'name')); if (c && !out.categories.includes(c)) out.categories.push(c); continue; }
+    if (rec === 'favorite') { const v = num(g(r, 'value')); if (v > 0) out.favs.push({ id: uid(), cat: g(r, 'id') || 'other', amt: v, note: txt(g(r, 'notes')) }); continue; }
+    if (rec === 'daily_category') {
+      const id = g(r, 'id');
+      if (id) {
+        out.dcats.push({
+          id,
+          limit: num(g(r, 'amount')),
+          name: txt(g(r, 'name')) || null,
+          emoji: g(r, 'category') || '✨',
+          color: /^#[0-9a-f]{6}$/i.test(g(r, 'value')) ? g(r, 'value') : '#7d8790',
+          link: g(r, 'paycheck') || null,
+        });
+      }
+      continue;
+    }
+    const mo = normMonth(g(r, 'month'), dmy);
+    if (!mo) continue;
+    const m = out.months[mo] || (out.months[mo] = blankMonth());
+    if (rec === 'income') {
+      const fq = g(r, 'frequency');
+      m.incomes.push({
+        sid: g(r, 'id') || uid(),
+        name: txt(g(r, 'name')) || L('Income', 'Ingreso'),
+        amount: num(g(r, 'amount')) ?? 0,
+        freq: INC_KEYS.includes(fq) ? fq : 'monthly',
+        date: normDate(g(r, 'date'), dmy),
+        day1: num(g(r, 'day1')) ?? 1,
+        day2: num(g(r, 'day2')) ?? 15,
+        recurring: bool(g(r, 'recurring')),
+        notes: txt(g(r, 'notes')),
+      });
+      n++;
+    } else if (rec === 'expense') {
+      const fq = g(r, 'frequency');
+      const c = txt(g(r, 'category')) || 'Miscellaneous';
+      const gs = num(g(r, 'goal_saved'));
+      m.expenses.push({
+        sid: g(r, 'id') || uid(),
+        name: txt(g(r, 'name')) || L('Expense', 'Gasto'),
+        cat: c,
+        amount: num(g(r, 'amount')) ?? 0,
+        freq: EXP_KEYS.includes(fq) ? fq : 'monthly',
+        date: normDate(g(r, 'date'), dmy),
+        day1: num(g(r, 'day1')),
+        day2: num(g(r, 'day2')),
+        term: num(g(r, 'term_months')),
+        recurring: bool(g(r, 'recurring')),
+        actual: num(g(r, 'actual')),
+        paid: bool(g(r, 'paid')),
+        goalTarget: num(g(r, 'goal_target')),
+        goalSaved: gs,
+        goalAsOf: normMonth(g(r, 'goal_saved_month'), dmy) || null,
+        ahead: bool(g(r, 'pay_from_last_month')),
+        debtBal: num(g(r, 'debt_balance')),
+        debtApr: num(g(r, 'debt_apr')),
+        debtAsOf: normMonth(g(r, 'debt_balance_month'), dmy) || (num(g(r, 'debt_balance')) != null ? mo : null),
+        tags: g(r, 'also_categories').split('|').map((x) => txt(x.trim())).filter(Boolean),
+        fundBal: num(g(r, 'fund_balance')),
+        fundAsOf: normMonth(g(r, 'fund_balance_month'), dmy) || (num(g(r, 'fund_balance')) != null ? mo : null),
+        log: [],
+        notes: txt(g(r, 'notes')),
+      });
+      for (const x of [c, ...m.expenses[m.expenses.length - 1].tags]) if (!out.categories.includes(x)) out.categories.push(x);
+      n++;
+    } else if (rec === 'spend') {
+      const v = num(g(r, 'value'));
+      const e = m.expenses.find((x) => x.sid === g(r, 'id'));
+      if (v != null && e) {
+        e.log.push({ id: uid(), date: normDate(g(r, 'spend_date'), dmy), amt: v, note: txt(g(r, 'notes')) });
+        e.actual = null;
+      }
+    } else if (rec === 'daily') {
+      const v = num(g(r, 'value'));
+      const d = normDate(g(r, 'spend_date'), dmy);
+      if (v != null && d) {
+        m.daily.push({ id: uid(), date: d, amt: v, cat: g(r, 'id') || 'other', note: txt(g(r, 'notes')) });
+        n++;
+      }
+    } else if (rec === 'start_balance') {
+      const v = num(g(r, 'start_balance'));
+      if (v != null) m.startBal = v;
+    } else if (rec === 'paycheck_override') {
+      const v = num(g(r, 'value'));
+      if (v != null && g(r, 'paycheck')) m.over[g(r, 'paycheck')] = v;
+    } else if (rec === 'assignment') {
+      const v = num(g(r, 'value'));
+      const s = g(r, 'id');
+      if (v != null && s && g(r, 'paycheck')) (m.alloc[s] || (m.alloc[s] = {}))[g(r, 'paycheck')] = v;
+    }
+  }
+  if (!n) throw new Error(L('No income or expense rows were found in that file.', 'No se encontraron ingresos ni gastos en ese archivo.'));
+  out.count = n;
+  return out;
+}

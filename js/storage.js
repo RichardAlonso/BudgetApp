@@ -1,0 +1,274 @@
+/* Sync-ready StorageAdapter boundary + LocalStorageAdapter + app Store singleton */
+import {
+  DCAT_DEF, DEF_CATS, FONTS, FORECAST_SUBS, HUB_KEYS, LEGACY_TAB_MAP,
+  PALETTES, PLAN_SUBS, SHAPES, STORAGE_KEY,
+} from './constants.js';
+import { getCurrentMonthKey, L, setLocale } from './i18n.js';
+import { keepMonth } from './math.js';
+
+const stripT = (o) => JSON.stringify(o, (k, v) => (k === '_t' ? undefined : v));
+
+/* Extracts sync-ready per-document snapshots ("settings" + "m-YYYY-MM") for future cloud adapters */
+export function localDocs(S) {
+  const o = {
+    settings: { kind: 'settings', _t: S._t || 0, settings: S.settings, example: !!S.example, seeded: !!S.seeded },
+  };
+  for (const k in S.months) {
+    if (keepMonth(S.months[k])) {
+      o['m-' + k] = { kind: 'month', k, _t: S.months[k]._t || 0, month: S.months[k] };
+    }
+  }
+  return o;
+}
+
+export function normalizeState(d) {
+  d = d && typeof d === 'object' ? d : {};
+  d.settings = Object.assign({
+    theme: 'auto',
+    rollover: false,
+    hub: 'home',
+    planSub: 'expenses',
+    forecastSub: 'cashflow',
+    categories: [...DEF_CATS],
+    lang: 'en',
+    currency: 'USD',
+    palette: 'ledger',
+    font: 'classic',
+    shape: 'soft',
+    goals: [],
+    onboarded: false,
+    dailyLine: null,
+    catColors: {},
+    calHeat: true,
+    lastCat: 'groceries',
+    favs: [],
+    privacy: false,
+  }, d.settings || {});
+
+  const st = d.settings;
+  // Migrate legacy v1 flat `settings.tab` into v2 `hub` + sub-tab
+  if (st.tab && !d.settings._v2Nav) {
+    const mapped = LEGACY_TAB_MAP[st.tab];
+    if (mapped) {
+      st.hub = mapped.hub;
+      if (mapped.hub === 'plan' && mapped.sub) st.planSub = mapped.sub;
+      if (mapped.hub === 'forecast' && mapped.sub) st.forecastSub = mapped.sub;
+    }
+    st._v2Nav = true;
+  }
+  if (!HUB_KEYS.includes(st.hub)) st.hub = 'home';
+  if (!PLAN_SUBS.includes(st.planSub)) st.planSub = 'expenses';
+  if (!FORECAST_SUBS.includes(st.forecastSub)) st.forecastSub = 'cashflow';
+
+  if (!Array.isArray(st.categories) || !st.categories.length) st.categories = [...DEF_CATS];
+  if (!Array.isArray(st.dcats) || !st.dcats.length) {
+    st.dcats = DCAT_DEF.map((x) => ({ id: x.id, emoji: x.emoji, color: x.color, name: null, link: null }));
+  }
+  if (!PALETTES[st.palette]) st.palette = 'ledger';
+  if (!FONTS[st.font]) st.font = 'classic';
+  if (!SHAPES[st.shape]) st.shape = 'soft';
+  if (!Array.isArray(st.goals)) st.goals = [];
+  if (!Array.isArray(st.favs)) st.favs = [];
+  if (!st.catColors || typeof st.catColors !== 'object') st.catColors = {};
+
+  d.months = d.months && typeof d.months === 'object' ? d.months : {};
+  for (const k of Object.keys(d.months)) {
+    if (!/^\d{4}-\d{2}$/.test(k)) { delete d.months[k]; continue; }
+    const m = d.months[k];
+    m.incomes = m.incomes || [];
+    m.expenses = m.expenses || [];
+    m.alloc = m.alloc || {};
+    m.over = m.over || {};
+    m.daily = Array.isArray(m.daily) ? m.daily : [];
+    for (const e of m.expenses) {
+      if (!Array.isArray(e.tags)) e.tags = [];
+      for (const c of [e.cat, ...e.tags]) if (c && !st.categories.includes(c)) st.categories.push(c);
+    }
+  }
+  return d;
+}
+
+/* Sync-ready LocalStorageAdapter: tracks per-doc timestamps & tombstones and reports quota errors */
+export class LocalStorageAdapter {
+  constructor(key = STORAGE_KEY) {
+    this.key = key;
+    this.sent = {};
+    this.available = this._probe();
+  }
+
+  _probe() {
+    try {
+      localStorage.setItem(this.key + '-test', '1');
+      localStorage.removeItem(this.key + '-test');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  load() {
+    try {
+      const raw = localStorage.getItem(this.key);
+      const parsed = raw ? JSON.parse(raw) : null;
+      const state = normalizeState(parsed);
+      this.baseline(state);
+      return state;
+    } catch {
+      const state = normalizeState(null);
+      this.baseline(state);
+      return state;
+    }
+  }
+
+  baseline(state) {
+    this.sent = {};
+    const docs = localDocs(state);
+    for (const k in docs) this.sent[k] = stripT(docs[k]);
+  }
+
+  stampChanges(state) {
+    const docs = localDocs(state);
+    const now = Date.now();
+    const dirty = [];
+    for (const key in docs) {
+      const s = stripT(docs[key]);
+      if (s !== this.sent[key]) {
+        this.sent[key] = s;
+        if (key === 'settings') state._t = now;
+        else state.months[key.slice(2)]._t = now;
+        dirty.push(key);
+      }
+    }
+    for (const key in this.sent) {
+      if (!(key in docs)) {
+        delete this.sent[key];
+        state.tomb = state.tomb || {};
+        state.tomb[key] = now;
+        dirty.push(key);
+      }
+    }
+    return dirty;
+  }
+
+  save(state) {
+    this.stampChanges(state);
+    try {
+      localStorage.setItem(this.key, JSON.stringify(state));
+      return { ok: true, quota: false };
+    } catch (err) {
+      const quota = err && (err.name === 'QuotaExceededError' || err.code === 22 || err.code === 1014);
+      return { ok: false, quota: !!quota, error: err };
+    }
+  }
+}
+
+/* Central app store */
+export const adapter = new LocalStorageAdapter();
+
+const listeners = new Set();
+let toastHandler = null;
+
+export const Store = {
+  S: adapter.load(),
+  cur: getCurrentMonthKey(),
+  memo: {},
+  cfMemo: {},
+  undoStack: [],
+  storageError: null, // null | 'quota' | 'nosave'
+  swUpdateReady: false,
+
+  subscribe(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
+
+  onToast(fn) {
+    toastHandler = fn;
+  },
+
+  toast(msg, opts) {
+    if (toastHandler) toastHandler(msg, opts);
+  },
+
+  notify(reason = 'render') {
+    this.memo = {};
+    this.cfMemo = {};
+    for (const fn of listeners) fn(reason);
+  },
+
+  save() {
+    const res = adapter.save(this.S);
+    if (!res.ok) {
+      this.storageError = res.quota ? 'quota' : 'nosave';
+    } else if (this.storageError) {
+      this.storageError = null;
+    }
+    return res;
+  },
+
+  checkpoint() {
+    this.memo = {};
+    this.undoStack.push(JSON.stringify(this.S));
+    if (this.undoStack.length > 30) this.undoStack.shift();
+  },
+
+  undo() {
+    const snap = this.undoStack.pop();
+    if (!snap) return;
+    this.S = normalizeState(JSON.parse(snap));
+    setLocale(this.S.settings);
+    this.commit();
+    this.toast(L('Undone', 'Deshecho'));
+  },
+
+  commit(reason = 'render') {
+    this.save();
+    this.notify(reason);
+  },
+
+  go(k) {
+    this.cur = k;
+    this.notify('month');
+  },
+
+  setHub(hub, sub) {
+    if (HUB_KEYS.includes(hub)) this.S.settings.hub = hub;
+    if (hub === 'plan' && PLAN_SUBS.includes(sub)) this.S.settings.planSub = sub;
+    if (hub === 'forecast' && FORECAST_SUBS.includes(sub)) this.S.settings.forecastSub = sub;
+    this.save();
+    this.notify('nav');
+  },
+
+  routeLegacy(target) {
+    const mapped = LEGACY_TAB_MAP[target];
+    if (mapped) this.setHub(mapped.hub, mapped.sub);
+  },
+
+  laterMonths(k = this.cur) {
+    return Object.keys(this.S.months).filter((x) => x > k).sort();
+  },
+
+  prevWithData(k = this.cur) {
+    return Object.keys(this.S.months)
+      .filter((x) => x < k && (this.S.months[x].incomes.length > 0 || this.S.months[x].expenses.length > 0))
+      .sort()
+      .pop();
+  },
+
+  laterHas(sid, list) {
+    return this.laterMonths(this.cur).some((x) => this.S.months[x][list].some((i) => i.sid === sid));
+  },
+
+  propagate(list, obj, fields) {
+    for (const x of this.laterMonths(this.cur)) {
+      const it = this.S.months[x][list].find((i) => i.sid === obj.sid);
+      if (it) fields.forEach((f) => (it[f] = obj[f]));
+    }
+  },
+};
+
+setLocale(Store.S.settings);
+if (!adapter.available) Store.storageError = 'nosave';
+try {
+  if (typeof navigator !== 'undefined' && navigator.storage?.persist) navigator.storage.persist();
+} catch {}
