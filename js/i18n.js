@@ -11,6 +11,7 @@ let LOC = 'en-US';
 let CUR_CODE = 'USD';
 let money = null;
 let money0 = null;
+let moneyC = null;
 const loadedFonts = new Set(['classic']);
 
 export function getLang() { return LANG; }
@@ -61,6 +62,11 @@ export function setLocale(settings) {
   const nloc = currencyLocale(LANG, c);
   money = nf(nloc, c, {});
   money0 = nf(nloc, c, { maximumFractionDigits: 0, minimumFractionDigits: 0 });
+  try {
+    moneyC = new Intl.NumberFormat(nloc, { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol', notation: 'compact', maximumFractionDigits: 1 });
+  } catch {
+    moneyC = money0;
+  }
   if (typeof document !== 'undefined') document.documentElement.lang = LANG;
 }
 
@@ -81,6 +87,10 @@ export function ensureFontLoaded(fontKey) {
 export const r2 = (n) => Math.round((+n || 0) * 100) / 100;
 export const fm = (n) => money.format(r2(n));
 export const fm0 = (n) => money0.format(Math.round(+n || 0));
+export const fmCompact = (n) => {
+  const v = +n || 0;
+  return Math.abs(v) >= 1000 ? moneyC.format(v) : money0.format(Math.round(v));
+};
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const uid = () => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID().slice(0, 12) : Math.random().toString(36).slice(2, 10));
 
@@ -175,6 +185,8 @@ const PLURALS = {
   Expense: { en: ['Expense', 'Expenses'], es: ['Gasto', 'Gastos'], ru: ['Расход', 'Расхода', 'Расходов'], fr: ['Dépense', 'Dépenses'], pt: ['Despesa', 'Despesas'] },
   debt: { en: ['debt', 'debts'], es: ['deuda', 'deudas'], ru: ['долг', 'долга', 'долгов'], fr: ['dette', 'dettes'], pt: ['dívida', 'dívidas'] },
   bill: { en: ['bill', 'bills'], es: ['pago', 'pagos'], ru: ['счёт', 'счёта', 'счетов'], fr: ['facture', 'factures'], pt: ['conta', 'contas'] },
+  account: { en: ['account', 'accounts'], es: ['cuenta', 'cuentas'], ru: ['счёт', 'счёта', 'счетов'], fr: ['compte', 'comptes'], pt: ['conta', 'contas'] },
+  subscription: { en: ['subscription', 'subscriptions'], es: ['suscripción', 'suscripciones'], ru: ['подписка', 'подписки', 'подписок'], fr: ['abonnement', 'abonnements'], pt: ['assinatura', 'assinaturas'] },
 };
 
 export function pluralWord(n, key) {

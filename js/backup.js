@@ -1,12 +1,14 @@
-/* Backup JSON export/import, last-backup timestamp tracking, CSV & bank statement import/export modals, printable summary */
+/* Backup JSON export/import with Smart Partner Merge, .ics calendar export, CSV & bank statement modals, printable summary */
 import { DEF_CATS } from './constants.js';
 import { fromCSV, isPlannerCSV, parseBankCSV, toCSV } from './csv.js';
 import {
-  addM, dfmt, esc, fm, getLang, getTodayStr, kLabel, kp, L, lDate, mName, moN, pd, r2, rcN, sDate, setLocale, tc, uid,
+  addM, dfmt, esc, fm, getLang, getTodayStr, kLabel, kp, L, lDate, mName, moN, pd, pluralWord, r2, rcN, sDate, setLocale, tc, uid,
 } from './i18n.js';
+import { buildBillsICS } from './ics.js';
 import {
   dailyMap, dcName, dcOf, debtStart, ensureMonth, getMonth, hasAny, monthlyAvg, payoff, pcName, planned, totals,
 } from './math.js';
+import { mergeStates } from './merge.js';
 import { putReceipts, rcGet, rcIdsIn } from './receipts.js';
 import { normalizeState, Store } from './storage.js';
 import { closeModal, openModal } from './ui/modal.js';
@@ -24,6 +26,21 @@ export function download(name, data, type) {
   return Promise.resolve(true);
 }
 
+export async function exportBillsICS(monthsAhead = 3) {
+  const { text, count } = buildBillsICS(Store.S, Store.cur, monthsAhead, 2);
+  if (!count) {
+    Store.toast(L('No bills with due dates found to export.', 'No se encontraron pagos con fecha para exportar.'));
+    return;
+  }
+  const name = `budget-bills-${Store.cur}.ics`;
+  try {
+    await download(name, text, 'text/calendar;charset=utf-8');
+    Store.toast(L('Exported {n} bill reminders to {name}. Open it to add to your calendar.', 'Se exportaron {n} recordatorios a {name}. Ábrelo para añadirlos a tu calendario.', { n: count, name }));
+  } catch {
+    Store.toast(L('The download was cancelled or blocked.', 'La descarga se canceló o bloqueó.'));
+  }
+}
+
 function lastT(d) {
   let t = +(d && d._t) || 0;
   for (const k in (d && d.months) || {}) t = Math.max(t, +d.months[k]._t || 0);
@@ -34,7 +51,7 @@ async function buildPayload(withRc = true) {
   const S = Store.S;
   const data = JSON.parse(JSON.stringify(S));
   delete data.tomb;
-  const out = { app: 'monthly-budget-planner', v: 2, t: lastT(S) || Date.now(), savedAt: Date.now(), data, receipts: {} };
+  const out = { app: 'monthly-budget-planner', v: 3, t: lastT(S) || Date.now(), savedAt: Date.now(), data, receipts: {} };
   if (withRc) {
     for (const id of rcIdsIn(S)) {
       const r = await rcGet(id);
@@ -73,7 +90,7 @@ function readPayload(text) {
   return p;
 }
 
-export function openBackup() {
+export function openBackup(defaultMode = 'merge') {
   const inp = document.createElement('input');
   inp.type = 'file';
   inp.accept = '.json,.html,application/json,text/html';
@@ -84,6 +101,20 @@ export function openBackup() {
     try { p = readPayload(await f.text()); } catch (e) { Store.toast(e.message); return; }
     const months = Object.keys(p.data.months || {}).filter((k) => hasAny(p.data.months[k]));
     const nr = Object.keys(p.receipts || {}).length;
+    const hasLocal = Object.values(Store.S.months || {}).some(hasAny) && !Store.S.example;
+    const preview = hasLocal ? mergeStates(Store.S, p.data).stats : null;
+    const initMode = hasLocal ? defaultMode : 'replace';
+
+    const mergeHint = preview
+      ? L('Adds {d} daily {dw}, {e} bills/expenses, and {m} new {mw} without erasing your own.', 'Añade {d} gastos diarios, {e} partidas y {m} meses nuevos sin borrar los tuyos.', {
+        d: preview.dailyAdded,
+        dw: pluralWord(preview.dailyAdded, 'entry'),
+        e: preview.expensesAdded + preview.incomesAdded,
+        m: preview.monthsAdded,
+        mw: pluralWord(preview.monthsAdded, 'month'),
+      })
+      : L('Combines both files cleanly without overwriting your entries.', 'Combina ambos archivos sin sobrescribir tus registros.');
+
     openModal(
       `<h2 id="dlgTitle">📂 ${L('Open this backup?', '¿Abrir esta copia?')}</h2>
        <p>${L('Saved {date}: {mo} with data{rc}.', 'Guardada el {date}: {mo} con datos{rc}.', {
@@ -91,19 +122,39 @@ export function openBackup() {
          mo: moN(months.length),
          rc: nr ? `, ${rcN(nr)}` : '',
        })}</p>
-       <p class="mute">${L('It replaces the budget that’s here now. You can undo right after.', 'Reemplaza el presupuesto que hay ahora. Puedes deshacerlo justo después.')}</p>
-       <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary" id="bkgo">${L('Replace with backup', 'Reemplazar con la copia')}</button></div>`,
+       <div class="choices">
+         ${hasLocal ? `<label><input type="radio" name="bkmode" value="merge"${initMode === 'merge' ? ' checked' : ''}><span><b>🤝 ${L('Smart merge (couples / another device)', 'Combinación inteligente (pareja / otro dispositivo)')}</b><br><span class="mute">${esc(mergeHint)}</span></span></label>` : ''}
+         <label><input type="radio" name="bkmode" value="replace"${initMode === 'replace' ? ' checked' : ''}><span><b>📂 ${L('Replace everything', 'Reemplazar todo')}</b><br><span class="mute">${L('Replaces the budget that’s here now with this file. You can undo right after.', 'Reemplaza el presupuesto que hay ahora por este archivo. Puedes deshacerlo justo después.')}</span></span></label>
+       </div>
+       <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary" id="bkgo">${L('Continue', 'Continuar')}</button></div>`,
       (d) => {
         d.querySelector('#bkgo').onclick = async () => {
+          const mode = d.querySelector('input[name=bkmode]:checked')?.value || 'replace';
           await putReceipts(p.receipts);
           Store.checkpoint();
           const tomb = Store.S.tomb;
-          Store.S = normalizeState(JSON.parse(JSON.stringify(p.data)));
-          if (tomb) Store.S.tomb = tomb;
-          setLocale(Store.S.settings);
-          closeModal();
-          Store.commit();
-          Store.toast(L('Backup opened.', 'Copia abierta.'), true);
+          if (mode === 'merge') {
+            const { merged, stats } = mergeStates(Store.S, p.data);
+            Store.S = normalizeState(merged);
+            if (tomb) Store.S.tomb = tomb;
+            closeModal();
+            Store.commit();
+            Store.toast(
+              L('Merged! Added {d} daily {dw} and {e} budget items.', '¡Combinado! Se añadieron {d} gastos diarios y {e} partidas.', {
+                d: stats.dailyAdded,
+                dw: pluralWord(stats.dailyAdded, 'entry'),
+                e: stats.expensesAdded + stats.incomesAdded,
+              }),
+              true
+            );
+          } else {
+            Store.S = normalizeState(JSON.parse(JSON.stringify(p.data)));
+            if (tomb) Store.S.tomb = tomb;
+            setLocale(Store.S.settings);
+            closeModal();
+            Store.commit();
+            Store.toast(L('Backup opened.', 'Copia abierta.'), true);
+          }
         };
       }
     );

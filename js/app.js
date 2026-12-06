@@ -1,19 +1,20 @@
-/* Main application coordinator: chrome, 5-hub + mobile bottom nav, language menu, backup reminder, events, midnight watcher, SW updates */
+/* Main application coordinator: chrome, 5-hub + mobile bottom nav, URL shortcuts & Web Share Target, events, midnight watcher, SW updates */
 import { DAY, LANGUAGES } from './constants.js';
-import { exportModal, importModal, openBackup, saveBackup, summaryModal } from './backup.js';
+import { exportBillsICS, exportModal, importModal, openBackup, saveBackup, summaryModal } from './backup.js';
+import { guessDailyCategory } from './csv.js';
 import {
   addM, ds, esc, fm, getCurrentMonthKey, getLang, getToday, getTodayStr,
   kLabel, kp, L, mk, mName, pd, pluralWord, r2, sDate, setLocale,
 } from './i18n.js';
 import {
-  actv, asgOf, debtStart, ensureMonth, expDates, getMonth, hasAny, hasData, monthlyAvg, payoff, planned, suggestCore, totals,
+  actv, asgOf, calcStartBalFromToday, dcDef, dcName, debtStart, ensureMonth, expDates, getMonth, hasAny, hasData, monthlyAvg, netWorthSummary, payoff, planned, suggestCore, totals,
 } from './math.js';
 import { rcGC, rcHydrate, rcSave, rcViewer } from './receipts.js';
 import { seed } from './seed.js';
 import { Store } from './storage.js';
 import { disconnectCharts, drawCF, wireMoneyBar, wireReportsChart } from './ui/charts.js';
 import {
-  applyLook, assignModal, carryOver, dailyModal, delDaily, expenseModal, incomeModal,
+  accountModal, applyLook, assignModal, carryOver, catchUpModal, dailyModal, delDaily, expenseModal, incomeModal,
   linkText, logModal, makeFav, parseAmountField, registerSettingsHooks, settingsModal, useFav, wrapUpModal,
 } from './ui/forms.js';
 import { closeModal } from './ui/modal.js';
@@ -222,6 +223,12 @@ function renderHeader(T) {
   for (let i = lo; i <= hi; i++) yo += `<option${i === y ? ' selected' : ''}>${i}</option>`;
   $('#selY').innerHTML = yo;
 
+  const tBtn = $('#todayBtn');
+  if (tBtn) {
+    tBtn.hidden = cur === getCurrentMonthKey(now);
+    tBtn.textContent = L('Today', 'Hoy');
+  }
+
   $('#prev').setAttribute('aria-label', L('Previous month', 'Mes anterior'));
   $('#next').setAttribute('aria-label', L('Next month', 'Mes siguiente'));
   $('#selM').setAttribute('aria-label', L('Month', 'Mes'));
@@ -249,11 +256,15 @@ function renderHeader(T) {
 
   $('#moreMenu').innerHTML = `
     <button type="button" data-act="wrap-up"${prev ? '' : ' disabled'}>✨ ${L('Kick off {m}', 'Preparar {m}', { m: kLabel(cur) })}</button>
+    <button type="button" data-act="catch-up">🌿 ${L('Catch up from today', 'Ponerse al día desde hoy')}</button>
     <button type="button" data-act="carry"${prev ? '' : ' disabled'}>↻ ${L('Quick carry over', 'Copiar recurrentes')}</button>
     <hr>
     <button type="button" data-act="summary">🖨 ${L('One-page summary', 'Resumen PDF')}</button>
+    <button type="button" data-act="export-ics">📅 ${L('Add bills to Calendar (.ics)', 'Añadir pagos al calendario (.ics)')}</button>
+    <hr>
     <button type="button" data-act="save-backup">💾 ${L('Save backup file', 'Guardar copia')}</button>
-    <button type="button" data-act="open-backup">📂 ${L('Open backup file', 'Abrir copia')}</button>
+    <button type="button" data-act="merge-backup">🤝 ${L('Merge partner backup', 'Combinar copia')}</button>
+    <button type="button" data-act="open-backup">📂 ${L('Open / restore', 'Abrir / restaurar')}</button>
     <hr>
     <button type="button" data-act="export-csv">⬇ ${L('Export CSV', 'Exportar CSV')}</button>
     <button type="button" data-act="import-csv">⬆ ${L('Import CSV', 'Importar CSV')}</button>`;
@@ -429,11 +440,39 @@ document.addEventListener('click', (ev) => {
     case 'log': logModal(id); break;
     case 'carry': carryOver(); break;
     case 'wrap-up': wrapUpModal(); break;
+    case 'catch-up': catchUpModal(); break;
+    case 'catch-up-snooze':
+      Store.S.settings.catchUpSnoozeUntil = Date.now() + 7 * DAY;
+      Store.commit();
+      break;
+    case 'jump-today':
+      closeModal();
+      Store.go(getCurrentMonthKey());
+      break;
     case 'summary': summaryModal(); break;
+    case 'export-ics': exportBillsICS(3); break;
     case 'export-csv': exportModal(); break;
     case 'import-csv': importModal(); break;
     case 'save-backup': saveBackup(); break;
-    case 'open-backup': openBackup(); break;
+    case 'merge-backup': openBackup('merge'); break;
+    case 'open-backup': openBackup('replace'); break;
+    case 'add-account': accountModal(null); break;
+    case 'edit-account': accountModal(id); break;
+    case 'sync-checking': {
+      const nw = netWorthSummary(Store.S, Store.cur, Store.memo);
+      if (nw.checking > 0) {
+        const now = getToday();
+        const curM = getCurrentMonthKey(now);
+        Store.checkpoint();
+        const target = ensureMonth(Store.S, Store.cur);
+        target.startBal = Store.cur === curM
+          ? calcStartBalFromToday(Store.S, Store.cur, nw.checking, now, Store.memo)
+          : nw.checking;
+        Store.commit();
+        Store.toast(L('Cash Flow checking balance synced ({amt}).', 'Saldo de Flujo de caja sincronizado ({amt}).', { amt: fm(nw.checking) }), true);
+      }
+      break;
+    }
     case 'backup-snooze':
       Store.S.settings.backupSnoozeUntil = Date.now() + 14 * DAY;
       Store.commit();
@@ -735,8 +774,61 @@ if (HOSTED && 'serviceWorker' in navigator) {
   });
 }
 
-/* Handle URL shortcut (?add=1) */
+/* Handle URL shortcut (?add=1&amt=...&note=...&cat=...&date=...&voice=1) and Web Share Target (?shared=1) */
 const params = new URLSearchParams(location.search);
+
+function resolveCatParam(rawCat, note) {
+  const S = Store.S;
+  const lang = getLang();
+  if (rawCat) {
+    const low = rawCat.trim().toLowerCase();
+    const hit = S.settings.dcats.find((dc) => {
+      const def = dcDef(dc.id);
+      return dc.id.toLowerCase() === low
+        || dcName(dc, lang).toLowerCase() === low
+        || (def?.en && def.en.toLowerCase() === low)
+        || (def?.es && def.es.toLowerCase() === low)
+        || (def?.ru && def.ru.toLowerCase() === low);
+    });
+    if (hit) return hit.id;
+  }
+  if (note) return guessDailyCategory(note, S);
+  return null;
+}
+
+async function consumeSharedReceipt() {
+  if (typeof caches === 'undefined') return [];
+  try {
+    const box = await caches.open('budget-share-inbox');
+    const hit = await box.match('./__shared_receipt__');
+    if (!hit) return [];
+    const blob = await hit.blob();
+    const fname = decodeURIComponent(hit.headers.get('X-File-Name') || 'receipt.jpg');
+    await box.delete('./__shared_receipt__');
+    const file = new File([blob], fname, { type: blob.type || 'image/jpeg' });
+    const id = await rcSave(file);
+    return id ? [id] : [];
+  } catch {
+    return [];
+  }
+}
+
+async function handleLaunchIntents() {
+  const isAdd = params.get('add') === '1' || params.has('amt');
+  const isShared = params.get('shared') === '1';
+  if (!isAdd && !isShared) return;
+
+  const amt = params.get('amt') || '';
+  const note = (params.get('note') || '').trim().slice(0, 60);
+  const date = params.get('date') || getTodayStr();
+  const cat = resolveCatParam(params.get('cat'), note);
+  const autoVoice = params.get('voice') === '1';
+  const rc = isShared ? await consumeSharedReceipt() : [];
+
+  try { history.replaceState(null, '', location.pathname); } catch {}
+  dailyModal(null, pd(date) ? date : getTodayStr(), { amt, note, cat, date, rc, autoVoice });
+  if (rc.length) showToast(L('Receipt attached! Enter the amount and save.', '¡Recibo adjuntado! Escribe el monto y guarda.'));
+}
 
 /* Boot */
 setLocale(Store.S.settings);
@@ -749,6 +841,6 @@ if (!Store.S.settings.onboarded) {
 } else if (!Store.S.seeded && !Object.keys(Store.S.months).length) {
   seed();
   render();
-} else if (params.get('add') === '1') {
-  setTimeout(() => dailyModal(null, getTodayStr()), 100);
+} else {
+  setTimeout(() => { handleLaunchIntents(); }, 100);
 }

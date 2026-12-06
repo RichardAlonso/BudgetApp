@@ -1,9 +1,10 @@
-/* Hub 4: Forecast — Sub-tabs: Cash Flow (interactive scrubber + timeline) · Debts (Avalanche vs. Snowball simulator) */
+/* Hub 4: Forecast — Sub-tabs: Cash Flow (scrubber + Cash-Gap Rescue) · Debts (Avalanche vs. Snowball) · Accounts & Net Worth */
+import { ACCOUNT_TYPES } from '../constants.js';
 import {
-  addM, cap, dfmt, esc, fm, kLabel, kp, kShort, L, mName, moN, pluralWord, r2, sDate, wdShort, wk0,
+  addM, cap, dfmt, esc, fm, kLabel, kp, kShort, L, lDate, mName, moN, pluralWord, r2, sDate, wdShort, wk0,
 } from '../i18n.js';
 import {
-  cashflow, catColor, cfStart, debtPlan, debtStart, getMonth, hasData, monthlyAvg, payoff,
+  cashflow, cashGapRescue, catColor, cfStart, debtPlan, debtStart, getMonth, hasData, monthlyAvg, netWorthSummary, payoff,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { emptyCard } from './home.js';
@@ -100,7 +101,20 @@ function vCashflow() {
 
   const agenda = C.days.filter((d) => d.evs.length).map((d) => `<li class="${d.end < -0.004 ? 'neg' : ''}"><div class="ad"><b>${cap(dfmt(d.t, { weekday: 'short' }).replace('.', ''))}</b><span>${d.d}</span></div><div>${d.evs.map((x) => `<div class="ae${x.paid ? ' paid' : ''}"><span>${esc(x.name)}</span><span class="num ${x.amt > 0 ? 'ok' : ''}">${x.amt > 0 ? '+' : '−'}${fm(Math.abs(x.amt))}</span></div>`).join('')}<div class="ab">${L('Balance', 'Saldo')} ${fm(d.end)}</div></div></li>`).join('');
   const nextName = mName(kp(addM(cur, 1))[1]);
-  const dipDay = C.low.v < -0.004 ? C.days.find((d) => d.end < -0.004) : null;
+  const rescue = cashGapRescue(S, cur, start, Store.memo);
+
+  const rescueHtml = rescue
+    ? `<div class="alert rescue-box">
+        <b>🛟 ${L('Cash-gap rescue: balance dips {amt} below {zero} on {date}', 'Rescate de caja: el saldo baja {amt} de {zero} el {date}', { amt: fm(rescue.deficit), zero: fm(0), date: sDate(rescue.dipDate) })}</b>
+        <p style="margin:6px 0 8px;font-size:14px">${rescue.nextPay
+          ? L('Your next paycheck arrives on {date}. Here’s what pushes checking negative before then:', 'Tu próximo cobro llega el {date}. Esto es lo que deja la cuenta en negativo antes:', { date: sDate(rescue.nextPay.t) })
+          : L('Move a bill to a later paycheck, pay it from last month’s paychecks, or trim flexible spending by {amt}.', 'Pasa un pago a otro cobro, págalo con el mes anterior o recorta {amt} en gastos variables.', { amt: fm(rescue.deficit) })}</p>
+        ${rescue.culprits.length ? `<ul class="rescue-list">${rescue.culprits.map((c) => `<li>
+          <span><b>${esc(c.name)}</b> <span class="mute">· ${L('due', 'vence')} ${sDate(c.due)} · <span class="mv">${fm(c.amt)}</span></span></span>
+          <span class="row"><button class="btn small" data-act="assign" data-id="${esc(c.key)}">${L('Reassign', 'Reasignar')}</button><button class="btn small ghost" data-act="edit-exp" data-id="${esc(c.sid)}">${c.canAhead ? L('Pay from last month', 'Pagar del mes anterior') : L('Edit', 'Editar')}</button></span>
+        </li>`).join('')}</ul>` : ''}
+      </div>`
+    : '';
 
   return `<div class="secthead"><h2>${L('Cash flow for', 'Flujo de caja de')} ${kLabel(cur)}</h2></div>
     <div class="cfin">
@@ -112,7 +126,7 @@ function vCashflow() {
       <div class="fig"><b>${fm(C.end)}</b><span>${L('Ends the month at', 'Termina el mes en')}</span></div>
       ${C.reserved > 0 ? `<div class="fig"><b>${fm(C.reserved)}</b><span>${L('Of that, set aside for {m} bills', 'De eso, apartado para pagos de {ml}', { m: esc(nextName), ml: esc(nextName.toLowerCase()) })}</span></div>` : `<div class="fig"><b>${fm(r2(C.end - start))}</b><span>${L('Change over the month', 'Cambio en el mes')}</span></div>`}
     </div>
-    ${dipDay ? `<div class="alert"><b>${L('Your balance dips below {zero} on {date}.', 'Tu saldo baja de {zero} el {date}.', { zero: fm(0), date: sDate(dipDay.t) })}</b> ${L('Move a bill to a later paycheck, pay it from last month’s paychecks, or keep a bigger cushion in checking.', 'Pasa un pago a un cobro posterior, págalo con los ingresos del mes anterior, o deja más colchón en la cuenta.')}</div>` : ''}
+    ${rescueHtml}
     <div class="chart-readout" id="cfReadout" style="margin-top:18px"></div>
     <div class="cfchart" role="img" aria-label="${L('Checking balance through the month', 'Saldo de la cuenta durante el mes')}: ${fm(start)} → ${fm(C.end)}"><svg id="cfsvg"></svg></div>
     <div class="cal">${cells}</div><ol class="agenda">${agenda}</ol>
@@ -188,11 +202,74 @@ function vDebts() {
     </section>`;
 }
 
+function vAccounts() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const nw = netWorthSummary(S, cur, Store.memo);
+
+  if (!nw.accounts.length) {
+    return `<div class="empty">
+      <h2>🏦 ${L('Track your accounts & net worth', 'Sigue tus cuentas y patrimonio neto')}</h2>
+      <p>${L('Add your checking, savings, cash, investments, and credit cards to see your net worth, spot credit card float before it sneaks up, and track progress over time — all locally on your device.', 'Añade tus cuentas corrientes, ahorros, efectivo, inversiones y tarjetas de crédito para ver tu patrimonio neto y evitar gastar dinero prestado — todo local en tu dispositivo.')}</p>
+      <div class="row"><button class="btn primary" data-act="add-account">+ ${L('Add an account', 'Añadir una cuenta')}</button></div>
+    </div>`;
+  }
+
+  const floatBanner = nw.credit > 0.005
+    ? (nw.creditFloatRisk
+      ? `<div class="alert"><b>⚠ ${L('Credit card float alert', 'Alerta de saldo en tarjetas')}</b><p style="margin:4px 0 0;font-size:14px">${L('Your credit card balances ({cc}) exceed your liquid checking + cash ({cash}) by {diff}.', 'Tus tarjetas de crédito ({cc}) superan tu efectivo y cuenta corriente ({cash}) por {diff}.', { cc: fm(nw.credit), cash: fm(nw.liquidCash), diff: fm(r2(nw.credit - nw.liquidCash)) })}</p></div>`
+      : `<p class="xnote">✓ ${L('<b>No credit card float:</b> your checking & cash ({cash}) fully cover your credit card balances ({cc}).', '<b>Sin deuda flotante:</b> tu cuenta y efectivo ({cash}) cubren por completo tus tarjetas ({cc}).', { cash: fm(nw.liquidCash), cc: fm(nw.credit) })}</p>`)
+    : '';
+
+  const cards = nw.accounts.map((a) => {
+    const meta = ACCOUNT_TYPES.find((t) => t.id === a.type) || ACCOUNT_TYPES[0];
+    const isCC = meta.liability;
+    return `<article class="acard">
+      <div class="acard-head">
+        <span class="acard-ico" aria-hidden="true">${meta.emoji}</span>
+        <div>
+          <h3>${esc(a.name)}</h3>
+          <span class="mute">${esc(L(meta.en, meta.es))}${a.updatedAt ? ` · ${L('updated', 'actualizado')} ${sDate(a.updatedAt)}` : ''}</span>
+        </div>
+        <button class="btn small" data-act="edit-account" data-id="${esc(a.id)}">${L('Edit', 'Editar')}</button>
+      </div>
+      <div class="acard-bal ${isCC ? 'bad' : ''}">${isCC ? '−' : ''}${fm(a.balance)}</div>
+    </article>`;
+  }).join('');
+
+  return `<section class="hero rise">
+      <div>
+        <p class="kicker">${L('Net worth snapshot', 'Patrimonio neto')}</p>
+        <div class="big${nw.net < 0 ? ' neg' : ''}">${fm(nw.net)}</div>
+        <p class="say">${L('Across {n} {word}. Updates save a monthly snapshot for your Insights trend.', 'En {n} {word}. Cada actualización guarda una foto mensual para tus Informes.', { n: nw.accounts.length, word: pluralWord(nw.accounts.length, 'account') })}</p>
+      </div>
+      <div class="figs">
+        <div class="fig"><b class="ok">${fm(nw.assets)}</b><span>${L('Total assets', 'Total activos')}</span></div>
+        <div class="fig"><b class="${nw.liabilities > 0 ? 'bad' : ''}">${fm(nw.liabilities)}</b><span>${L('Credit cards owed', 'Tarjetas adeudadas')}</span></div>
+        <div class="fig"><b>${fm(nw.liquidCash)}</b><span>${L('Liquid cash (checking + cash)', 'Liquidez (cuenta + efectivo)')}</span></div>
+        <div class="fig"><b>${fm(r2(nw.savings + nw.investments))}</b><span>${L('Savings & investments', 'Ahorros e inversiones')}</span></div>
+      </div>
+    </section>
+    ${floatBanner}
+    <section class="sect">
+      <div class="secthead">
+        <h2>${L('Your accounts', 'Tus cuentas')}</h2>
+        <div class="row">
+          ${nw.checking > 0 ? `<button class="btn small" data-act="sync-checking">↻ ${L('Use checking for Cash Flow', 'Usar cuenta en Flujo de caja')}</button>` : ''}
+          <button class="btn primary" data-act="add-account">+ ${L('Add an account', 'Añadir una cuenta')}</button>
+        </div>
+      </div>
+      <div class="acards">${cards}</div>
+    </section>`;
+}
+
 export function vForecast() {
   const sub = Store.S.settings.forecastSub || 'cashflow';
+  const accCount = (Store.S.settings.accounts || []).length;
   const subnav = `<div class="subnav" role="tablist" aria-label="${L('Forecast sections', 'Secciones de Pronóstico')}">
     <button role="tab" data-sub="cashflow" aria-selected="${sub === 'cashflow'}">${L('Cash flow', 'Flujo de caja')}</button>
     <button role="tab" data-sub="debts" aria-selected="${sub === 'debts'}">${L('Debts', 'Deudas')}</button>
+    <button role="tab" data-sub="accounts" aria-selected="${sub === 'accounts'}">${L('Accounts', 'Cuentas')}${accCount ? ` <span class="tab-badge">${accCount}</span>` : ''}</button>
   </div>`;
-  return subnav + (sub === 'debts' ? vDebts() : vCashflow());
+  return subnav + (sub === 'debts' ? vDebts() : sub === 'accounts' ? vAccounts() : vCashflow());
 }

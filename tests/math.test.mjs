@@ -2,11 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  blankMonth, cashflow, debtPlan, debtStart, evalAmountExpr, extraChecks, fund, fundStart,
-  goalProgress, occ, payoff, planned, suggestCore, totals,
+  blankMonth, calcStartBalFromToday, cashflow, cashGapRescue, daysSinceLastDaily, debtPlan, debtStart,
+  evalAmountExpr, extraChecks, fund, fundStart, goalProgress, needsWantsSplit, netWorthSummary,
+  occ, payoff, planned, safeToSpend, subscriptionRadar, suggestCore, totals,
 } from '../js/math.js';
 import { detectDelimiter, fromCSV, isPlannerCSV, normDate, parseBankCSV, toCSV } from '../js/csv.js';
-import { ds } from '../js/i18n.js';
+import { buildBillsICS } from '../js/ics.js';
+import { mergeStates } from '../js/merge.js';
+import { parseVoiceExpense } from '../js/voice.js';
+import { ds, fmCompact, setLocale } from '../js/i18n.js';
 import { DEF_CATS, DCAT_DEF } from '../js/constants.js';
 
 function baseState() {
@@ -229,4 +233,166 @@ test('parseBankCSV(): auto-detects columns, categorizes merchants (incl. learned
   assert.equal(parsedRu.items[1].cat, 'groceries');
   assert.equal(parsedRu.items[0].cat, 'health');
 });
+
+test('safeToSpend() & cashGapRescue(): protects upcoming bills before next payday and flags triggering bills', () => {
+  const S = baseState();
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    startBal: 1000,
+    incomes: [{ sid: 'i1', name: 'Job', amount: 2000, freq: 'twice_monthly', day1: 1, day2: 15, recurring: true }],
+    expenses: [
+      { sid: 'rent', name: 'Rent', cat: 'Fixed', amount: 1500, freq: 'monthly', day1: 5, recurring: true, actual: null, paid: false, log: [] },
+      { sid: 'elec', name: 'Electric', cat: 'Fixed', amount: 120, freq: 'monthly', day1: 10, recurring: true, actual: null, paid: false, log: [] },
+    ],
+    daily: [],
+  };
+  // On May 3 (2026-05-03): balance is 3000; before May 15 payday, Rent (-1500) + Electric (-120) leave 1380 safe over 12 days => 115/day
+  const sts = safeToSpend(S, '2026-05', new Date(2026, 4, 3));
+  assert.equal(sts.source, 'cashflow');
+  assert.equal(sts.daysToPay, 12);
+  assert.equal(sts.safeTotal, 1380);
+  assert.equal(sts.perDay, 115);
+
+  // Trigger a dip with low startBal (-500 on May 5)
+  const rescue = cashGapRescue(S, '2026-05', -1000);
+  assert.ok(rescue);
+  assert.equal(ds(rescue.dipDate), '2026-05-05');
+  assert.equal(rescue.culprits[0].sid, 'rent');
+});
+
+test('calcStartBalFromToday() & daysSinceLastDaily(): Guilt-Free Catch-Up math', () => {
+  const S = baseState();
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    incomes: [{ sid: 'i1', name: 'Job', amount: 2000, freq: 'monthly', day1: 1, recurring: true }],
+    expenses: [{ sid: 'e1', name: 'Rent', cat: 'Fixed', amount: 1200, freq: 'monthly', day1: 5, recurring: true, paid: true, actual: 1200, log: [] }],
+    daily: [{ id: 'd1', date: '2026-05-02', amt: 50, cat: 'groceries', note: 'Market' }],
+  };
+  // By May 10, delta since start = +2000 - 50 - 1200 = +750. If bank says 1000 today, startBal on May 1 was 250.
+  const start = calcStartBalFromToday(S, '2026-05', 1000, new Date(2026, 4, 10));
+  assert.equal(start, 250);
+  assert.equal(daysSinceLastDaily(S, new Date(2026, 4, 15)), 13);
+});
+
+test('needsWantsSplit() & subscriptionRadar(): 50/30/20 buckets and annualized subscription renewals', () => {
+  const S = baseState();
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    incomes: [{ sid: 'i1', name: 'Job', amount: 4000, freq: 'monthly', day1: 1, recurring: true }],
+    expenses: [
+      { sid: 'e1', name: 'Rent', cat: 'Fixed', amount: 2000, freq: 'monthly', day1: 1, recurring: true, log: [] },
+      { sid: 'e2', name: 'Spotify', cat: 'Subscriptions', amount: 15, freq: 'monthly', day1: 12, recurring: true, log: [] },
+      { sid: 'e3', name: 'Car Insurance', cat: 'Fixed', tags: ['Subscriptions'], amount: 600, freq: 'every_n_months', term: 6, date: '2026-06-01', recurring: true, log: [] },
+      { sid: 'e4', name: 'Emergency Fund', cat: 'Savings', amount: 800, freq: 'monthly', day1: 1, recurring: true, log: [] },
+    ],
+    daily: [{ id: 'd1', date: '2026-05-04', amt: 185, cat: 'eating', note: 'Dinner' }],
+  };
+  const sp = needsWantsSplit(S, ['2026-05']);
+  // Needs: 2000 + 100 (car ins monthly) = 2100; Wants: 15 + 185 = 200; Save: 800
+  assert.equal(sp.need, 2100);
+  assert.equal(sp.want, 200);
+  assert.equal(sp.save, 800);
+
+  const radar = subscriptionRadar(S, '2026-05', new Date(2026, 4, 10));
+  assert.equal(radar.items.length, 2);
+  assert.equal(radar.monthlyTotal, 115);
+  assert.equal(radar.annualTotal, 1380);
+  assert.equal(radar.upcomingCount, 1, 'Car Insurance renews within 45 days');
+});
+
+test('netWorthSummary(): calculates net worth and detects credit card float risk', () => {
+  const S = baseState();
+  S.settings.accounts = [
+    { id: 'a1', name: 'Checking', type: 'checking', balance: 800 },
+    { id: 'a2', name: 'Savings', type: 'savings', balance: 5000 },
+    { id: 'a3', name: 'Visa', type: 'credit', balance: 1200 },
+  ];
+  const nw = netWorthSummary(S);
+  assert.equal(nw.assets, 5800);
+  assert.equal(nw.liabilities, 1200);
+  assert.equal(nw.net, 4600);
+  assert.equal(nw.creditFloatRisk, true, 'Visa (1200) exceeds checking+cash (800)');
+});
+
+test('parseVoiceExpense(): parses English, Spanish, and Russian voice transcripts', () => {
+  const S = baseState();
+  const en = parseVoiceExpense('14.50 coffee Starbucks', S, 'en');
+  assert.equal(en.amt, 14.5);
+  assert.equal(en.cat, 'coffee');
+  assert.ok(en.note.toLowerCase().includes('starbucks'));
+
+  const ru = parseVoiceExpense('кофе 350 старбакс', S, 'ru');
+  assert.equal(ru.amt, 350);
+  assert.equal(ru.cat, 'coffee');
+
+  const es = parseVoiceExpense('gasté 24,50 euros en supermercado Mercadona', S, 'es');
+  assert.equal(es.amt, 24.5);
+  assert.equal(es.cat, 'groceries');
+});
+
+test('buildBillsICS(): generates valid RFC 5545 calendar events with 2-day VALARM', () => {
+  const S = baseState();
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    expenses: [
+      { sid: 'rent', name: 'Rent', cat: 'Fixed', amount: 1500, freq: 'monthly', day1: 1, recurring: true },
+      { sid: 'net', name: 'Internet', cat: 'Subscriptions', amount: 60, freq: 'monthly', day1: 15, recurring: true },
+    ],
+  };
+  const { text, count } = buildBillsICS(S, '2026-05', 2, 2);
+  assert.equal(count, 4);
+  assert.ok(text.includes('BEGIN:VCALENDAR'));
+  assert.ok(text.includes('TRIGGER:-P2D'));
+  assert.ok(text.includes('DTSTART;VALUE=DATE:20260501'));
+  assert.ok(text.includes('DTSTART;VALUE=DATE:20260615'));
+});
+
+test('mergeStates(): Smart Partner Merge unions daily entries, bills, and accounts without overwriting', () => {
+  const local = baseState();
+  local.months['2026-05'] = {
+    ...blankMonth(),
+    _t: 1000,
+    daily: [{ id: 'd1', date: '2026-05-03', amt: 12, cat: 'coffee', note: 'Latte' }],
+    expenses: [{ sid: 'rent', name: 'Rent', cat: 'Fixed', amount: 1500, freq: 'monthly', day1: 1, paid: false, log: [] }],
+  };
+  local.settings.accounts = [{ id: 'a1', name: 'My Checking', type: 'checking', balance: 1000, updatedAt: 500 }];
+
+  const partner = baseState();
+  partner.months['2026-05'] = {
+    ...blankMonth(),
+    _t: 2000,
+    daily: [
+      { id: 'd1', date: '2026-05-03', amt: 12, cat: 'coffee', note: 'Latte' },
+      { id: 'd2', date: '2026-05-04', amt: 65, cat: 'groceries', note: 'Trader Joes' },
+    ],
+    expenses: [
+      { sid: 'rent', name: 'Rent', cat: 'Fixed', amount: 1500, freq: 'monthly', day1: 1, paid: true, log: [] },
+      { sid: 'gym', name: 'Gym', cat: 'Subscriptions', amount: 40, freq: 'monthly', day1: 10, paid: false, log: [] },
+    ],
+  };
+  partner.months['2026-06'] = {
+    ...blankMonth(),
+    _t: 2500,
+    daily: [{ id: 'd3', date: '2026-06-01', amt: 20, cat: 'transport', note: 'Metro' }],
+  };
+  partner.settings.accounts = [{ id: 'a2', name: 'Partner Savings', type: 'savings', balance: 3000, updatedAt: 800 }];
+
+  const { merged, stats } = mergeStates(local, partner);
+  assert.equal(merged.months['2026-05'].daily.length, 2);
+  assert.equal(merged.months['2026-05'].expenses.length, 2);
+  assert.equal(merged.months['2026-05'].expenses.find((e) => e.sid === 'rent').paid, true);
+  assert.ok(merged.months['2026-06']);
+  assert.equal(merged.settings.accounts.length, 2);
+  assert.equal(stats.dailyAdded, 2);
+  assert.equal(stats.monthsAdded, 1);
+});
+
+test('fmCompact(): formats high-denomination amounts compactly for mobile', () => {
+  setLocale({ lang: 'en', currency: 'USD' });
+  assert.ok(fmCompact(12500).length <= 8);
+  setLocale({ lang: 'ru', currency: 'RUB' });
+  assert.ok(fmCompact(125000).length <= 12);
+  setLocale({ lang: 'en', currency: 'USD' });
+});
+
 

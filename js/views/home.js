@@ -1,12 +1,12 @@
-/* Hub 1: Home (Overview) + shared view components (emptyCard, lateBox, limitBox, editIcon) */
+/* Hub 1: Home (Overview) + Safe-to-Spend spotlight + Guilt-Free Catch-Up + shared view components */
 import { DAY, GOALS } from '../constants.js';
 import {
-  ds, esc, fm, getCurrentMonthKey, getLang, getToday, getTodayStr, getTodayUTC,
+  dayN, ds, esc, fm, fmCompact, getCurrentMonthKey, getLang, getToday, getTodayStr, getTodayUTC,
   kLabel, L, plural, pluralWord, r2, sDate, tc,
 } from '../i18n.js';
 import {
-  catColor, dailyStatus, dcName, dcOf, debtStart, extraChecks, goalProgress, hasData,
-  isOccurrencePaid, limitAlerts, pcName, planned, totals,
+  catColor, dailyStatus, daysSinceLastDaily, dcName, dcOf, debtStart, extraChecks, goalProgress, hasData,
+  isOccurrencePaid, limitAlerts, netWorthSummary, pcName, planned, safeToSpend, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { limitMsg } from '../ui/forms.js';
@@ -44,6 +44,73 @@ export function lateBox(T) {
     ? L('1 bill is paid by a paycheck that arrives after the due date', '1 pago se paga con un cobro que llega después del vencimiento')
     : L('{n} bills are paid by a paycheck that arrives after the due date', '{n} pagos se pagan con un cobro que llega después del vencimiento', { n });
   return `<div class="alert"><b>${heading}</b><ul>${T.late.map(({ it, l }) => `<li><button class="link" data-act="assign" data-id="${esc(it.key)}">${esc(it.e.name)}</button>: ${L('due', 'vence')} ${sDate(l.due)}, ${L('paid from', 'pagado con')} ${sDate(l.pc.t)}.${l.hasEarlier ? '' : it.e.freq === 'monthly' ? ' ' + L('No paycheck lands before it, so consider paying it from last month’s paychecks.', 'No hay cobros antes, así que considera pagarlo con los ingresos del mes anterior.') : ''}</li>`).join('')}</ul></div>`;
+}
+
+function catchUpCard() {
+  const S = Store.S;
+  if (S.example) return '';
+  const now = getToday();
+  if (Store.cur !== getCurrentMonthKey(now)) return '';
+  const st = S.settings;
+  if (st.catchUpSnoozeUntil && st.catchUpSnoozeUntil > Date.now()) return '';
+  if (st.lastCatchUpAt && Date.now() - st.lastCatchUpAt < 10 * DAY) return '';
+  const gap = daysSinceLastDaily(S, now);
+  if (gap == null || gap < 10) return '';
+  return `<section class="catchup-card rise" role="status">
+    <div>
+      <b>🌿 ${L('Welcome back — {days} since your last log', '¡Hola de nuevo! {days} desde tu último registro', { days: dayN(gap) })}</b>
+      <p class="mute">${L('No guilt and no back-logging needed. Enter your current checking balance and resume fresh from today.', 'Sin culpas ni recibos atrasados. Escribe tu saldo actual y retoma al día desde hoy.')}</p>
+    </div>
+    <div class="row">
+      <button class="btn small ghost" data-act="catch-up-snooze">${L('Later', 'Más tarde')}</button>
+      <button class="btn small primary" data-act="catch-up">${L('Catch up from today', 'Ponerse al día')}</button>
+    </div>
+  </section>`;
+}
+
+function safeToSpendCard() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const now = getToday();
+  const sts = safeToSpend(S, cur, now, Store.memo, Store.cfMemo);
+  const nw = netWorthSummary(S, cur, Store.memo);
+
+  const countdown = sts.nextPayDate
+    ? L('{days} to payday · {date}', '{days} para el próximo cobro · {date}', { days: dayN(sts.daysToPay), date: sDate(sts.nextPayDate) })
+    : L('{days} left in {m}', 'Quedan {days} en {m}', { days: dayN(sts.daysToPay), m: kLabel(cur) });
+
+  const mainVal = sts.shortfall > 0
+    ? `<div class="sts-num bad">−${fm(sts.shortfall)}</div>`
+    : `<div class="sts-num">${fm(sts.perDay)}<small>/${L('day', 'día')}</small></div>`;
+
+  const subText = sts.shortfall > 0
+    ? L('Projected cash gap before next payday. Open Forecast to rescue it.', 'Faltante proyectado antes del próximo cobro. Abre Pronóstico para resolverlo.')
+    : sts.source === 'cashflow'
+      ? L('{tot} safe until payday after upcoming bills are protected.', '{tot} libres hasta el cobro con tus próximos pagos protegidos.', { tot: `<b class="mv">${fm(sts.safeTotal)}</b>` })
+      : L('{tot} remaining in your budget · set your checking balance in Forecast for exact cash-flow safety.', '{tot} disponibles en tu presupuesto · añade tu saldo en Pronóstico para un cálculo exacto.', { tot: `<b class="mv">${fm(sts.safeTotal)}</b>` });
+
+  const nwPill = nw.accounts.length
+    ? `<button class="sts-nwpill" data-tab="forecast" data-sub="accounts"><span>${L('Net worth', 'Patrimonio')}</span><b class="mv">${fmCompact(nw.net)}</b></button>`
+    : '';
+
+  return `<section class="sts-card${sts.shortfall > 0 ? ' alert-tone' : ''} rise">
+    <div class="sts-top">
+      <div>
+        <p class="kicker">${sts.shortfall > 0 ? '🛟 ' + L('Cash gap ahead', 'Faltante próximo') : '✨ ' + L('Safe to spend', 'Seguro para gastar')}</p>
+        ${mainVal}
+      </div>
+      <div class="sts-meta">
+        <span class="sts-pill">${esc(countdown)}</span>
+        ${nwPill}
+      </div>
+    </div>
+    <p class="sts-sub">${subText}</p>
+    <div class="sts-actions">
+      <button class="btn small primary" data-act="quick-add">+ ${L('Log expense', 'Registrar gasto')}</button>
+      <button class="btn small" data-tab="forecast" data-sub="cashflow">${sts.source === 'cashflow' ? L('Cash flow', 'Flujo de caja') : L('Set balance', 'Fijar saldo')} →</button>
+      ${sts.isNow ? `<button class="btn small ghost" data-act="catch-up">🌿 ${L('Catch up', 'Al día')}</button>` : ''}
+    </div>
+  </section>`;
 }
 
 function dueSoon(T) {
@@ -214,7 +281,9 @@ export function vHome() {
     || `<li class="mute" style="display:block">${L('No bills have due dates this month.', 'Ningún pago tiene fecha este mes.')}</li>`;
   const npc = T.pcs.filter((p) => !p.carry).length;
 
-  return `<section class="hero rise">
+  return `${catchUpCard()}
+    ${safeToSpendCard()}
+    <section class="hero rise">
       <div><p class="kicker">${L_ < -0.005 ? L('Over plan', 'Por encima del plan') : L('Left to assign', 'Por asignar')} · ${kLabel(cur)}</p><div class="big${L_ < -0.005 ? ' neg' : ''}">${fm(Math.abs(L_))}</div><p class="say">${Math.abs(L_) < 0.005 ? say : `<b class="mv">${fm(Math.abs(L_))}</b> ${say}`}</p></div>
       <div class="figs">
         <div class="fig"><b>${fm(T.income)}</b><span>${L('Income', 'Ingresos')} · ${npc} ${plural(npc, 'paycheck', 'paychecks', 'cobro', 'cobros')}</span></div>
@@ -232,8 +301,8 @@ export function vHome() {
     </section>
     <div class="grid2 sect">${goalsCard(T)}${dailyCard()}</div>
     <div class="grid2 sect">
-      <section><div class="secthead"><h2>${L('Planned vs. spent', 'Previsto vs. gastado')}</h2></div><div class="bars">${pva || `<p class="mute">${L('Add expenses to see this.', 'Añade gastos para ver esto.')}</p>`}</div><p class="mute" style="font-size:13px">${L('Light bar is planned, solid bar is spent. Daily spending is included.', 'La barra clara es lo previsto y la sólida lo gastado. Incluye los gastos diarios.')}</p></section>
-      <section><div class="secthead"><h2>${L('Paychecks', 'Cobros')}</h2><button class="btn small" data-tab="plan" data-sub="paychecks">${L('Assign bills', 'Asignar pagos')}</button></div><div class="bars">${pcRows}</div></section>
+      <section class="card-panel"><div class="secthead"><h2>${L('Planned vs. spent', 'Previsto vs. gastado')}</h2></div><div class="bars">${pva || `<p class="mute">${L('Add expenses to see this.', 'Añade gastos para ver esto.')}</p>`}</div><p class="mute" style="font-size:13px;margin-bottom:0">${L('Light bar is planned, solid bar is spent. Daily spending is included.', 'La barra clara es lo previsto y la sólida lo gastado. Incluye los gastos diarios.')}</p></section>
+      <section class="card-panel"><div class="secthead"><h2>${L('Paychecks', 'Cobros')}</h2><button class="btn small" data-tab="plan" data-sub="paychecks">${L('Assign bills', 'Asignar pagos')}</button></div><div class="bars">${pcRows}</div></section>
     </div>
-    <section class="sect"><div class="secthead"><h2>${L('Bills with due dates', 'Pagos con fecha')}</h2></div><ul class="dated">${dl}</ul></section>`;
+    <section class="sect card-panel"><div class="secthead"><h2>${L('Bills with due dates', 'Pagos con fecha')}</h2>${dated.length ? `<button class="btn small" data-act="export-ics">📅 ${L('Add to Calendar (.ics)', 'Añadir al calendario (.ics)')}</button>` : ''}</div><ul class="dated">${dl}</ul></section>`;
 }

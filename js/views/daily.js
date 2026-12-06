@@ -1,6 +1,6 @@
-/* Hub 2: Daily Spending Calendar, search & receipt filter, heatmap, day panel with inline math Quick-Add, receipts */
+/* Hub 2: Daily Spending Calendar, search & receipt filter, heatmap, day panel with inline math + voice Quick-Add, drafts, receipts */
 import {
-  addM, cap, dayN, dfmt, dim, ds, esc, fDate, fm, fm0, getLang, getToday, getTodayStr,
+  addM, cap, dayN, dfmt, dim, ds, esc, fDate, fm, fmCompact, getLang, getToday, getTodayStr,
   kLabel, kp, kShort, L, lDate, pd, plural, pluralWord, r2, rcN, sDate, wdShort, wk0,
 } from '../i18n.js';
 import {
@@ -8,7 +8,8 @@ import {
 } from '../math.js';
 import { rcGallery, rcThumb } from '../receipts.js';
 import { Store } from '../storage.js';
-import { addDaily, catChips, favRow, linkText, parseAmountField, wireMathInput } from '../ui/forms.js';
+import { addDaily, catChips, clearDraft, DRAFT_QA_KEY, favRow, linkText, loadDraft, parseAmountField, saveDraft, wireMathInput } from '../ui/forms.js';
+import { parseVoiceExpense, startVoiceCapture, supportsVoice } from '../voice.js';
 import { editIcon, limitBox } from './home.js';
 
 export const DailyUI = {
@@ -75,7 +76,7 @@ export function vDaily() {
       : '';
     const cls = ['dcell', key === todayStr ? 'today' : '', key === DailyUI.selDay ? 'sel' : '', v ? 'has' : '', DailyUI.calCat && b && !v ? 'dimd' : '', key > todayStr ? 'future' : ''].filter(Boolean).join(' ');
     const lab = `${fDate(Date.UTC(y, mo, d))}: ${b ? `${fm(b.sum)}, ${b.n} ${plural(b.n, 'expense', 'expenses', 'gasto', 'gastos')}` : L('nothing spent', 'sin gastos')}`;
-    cells += `<button class="${cls}" data-act="day" data-id="${key}" aria-label="${esc(lab)}" aria-pressed="${key === DailyUI.selDay}"${heat && v ? ` style="--hp:${Math.round(10 + (v / mx) * 50)}%"` : ''}><span class="dd">${d}</span><span class="stamps" aria-hidden="true">${stamps}</span><span class="damt">${v ? `<span class="full">${fm(v)}</span><span class="short">${fm0(v)}</span>` : ''}</span></button>`;
+    cells += `<button class="${cls}" data-act="day" data-id="${key}" aria-label="${esc(lab)}" aria-pressed="${key === DailyUI.selDay}"${heat && v ? ` style="--hp:${Math.round(10 + (v / mx) * 50)}%"` : ''}><span class="dd">${d}</span><span class="stamps" aria-hidden="true">${stamps}</span><span class="damt">${v ? `<span class="full">${fm(v)}</span><span class="short">${fmCompact(v)}</span>` : ''}</span></button>`;
   }
 
   const elapsed = st.isNow ? now.getDate() : cur < todayStr.slice(0, 7) ? n : 0;
@@ -99,19 +100,22 @@ export function vDaily() {
     }).join('')}</ul>`
     : `<p class="mute dempty">${DailyUI.selDay > todayStr ? L('Nothing planned for this day.', 'Nada previsto para este día.') : L('No spending this day. A good day!', 'Sin gastos este día. ¡Buen día!')}</p>`;
 
+  const qaDraft = loadDraft(DRAFT_QA_KEY);
+  const hasVoice = supportsVoice();
+
   const panel = `<aside class="daypanel" id="daypanel" aria-live="polite">
     <div class="dphead"><div><p class="kicker">${DailyUI.selDay === todayStr ? L('Today', 'Hoy') : cap(dfmt(pd(DailyUI.selDay), { weekday: 'long' }))}</p><h3>${cap(dfmt(pd(DailyUI.selDay), { month: 'long', day: 'numeric' }))}</h3></div><div class="dptot">${fm(sd ? sd.sum : 0)}</div></div>
     ${dayList}
     ${favRow('data-pfav')}
     <form id="qa" class="qa" novalidate>
       <label class="bigamt math-wrap">
-        <span>${L('Add to this day', 'Añadir a este día')} <span class="hint">${L('e.g. 14.50 or 36/2', 'p. ej. 14.50 o 36/2')}</span></span>
-        <input name="amt" type="text" inputmode="decimal" placeholder="0.00" aria-label="${L('Amount', 'Monto')}">
+        <span class="qa-labrow"><span>${L('Add to this day', 'Añadir a este día')} <span class="hint">${L('e.g. 14.50 or 36/2', 'p. ej. 14.50 o 36/2')}</span></span>${hasVoice ? `<button type="button" class="fchip voice-btn sm" id="qavoice" aria-pressed="false" title="${L('Speak an expense (e.g. 14.50 coffee Starbucks)', 'Dicta un gasto (p. ej. 14.50 café Starbucks)')}">🎤 ${L('Voice', 'Voz')}</button>` : ''}</span>
+        <input name="amt" type="text" inputmode="decimal" value="${esc(qaDraft?.amt || '')}" placeholder="0.00" aria-label="${L('Amount', 'Monto')}">
         <span id="qamath" class="math-prev" hidden></span>
       </label>
       ${catChips(DailyUI.qaCat, 'qcat')}
       <div class="qarow">
-        <input name="note" maxlength="60" placeholder="${L('Note (optional)', 'Nota (opcional)')}" aria-label="${L('Note', 'Nota')}">
+        <input name="note" maxlength="60" value="${esc(qaDraft?.note || '')}" placeholder="${L('Note (optional)', 'Nota (opcional)')}" aria-label="${L('Note', 'Nota')}">
         <label class="btn icon rcq${DailyUI.qaRc.length ? ' on' : ''}" title="${L('Add a receipt photo', 'Añadir foto del recibo')}"><input type="file" accept="image/*,application/pdf" data-qarc hidden><span aria-hidden="true">📷</span><span class="vh">${L('Add a receipt photo', 'Añadir foto del recibo')}</span></label>
         <button class="btn primary">${L('Add', 'Añadir')}</button>
       </div>
@@ -192,6 +196,51 @@ export function wireDaily() {
   const f = document.getElementById('qa');
   if (!f) return;
   wireMathInput(f.amt, document.getElementById('qamath'));
+
+  const persistQa = () => {
+    const a = f.amt.value;
+    const n = f.note.value;
+    if (!a.trim() && !n.trim()) clearDraft(DRAFT_QA_KEY);
+    else saveDraft({ amt: a, note: n }, DRAFT_QA_KEY);
+  };
+  f.amt.addEventListener('input', persistQa);
+  f.note.addEventListener('input', persistQa);
+
+  const vbtn = document.getElementById('qavoice');
+  if (vbtn) {
+    vbtn.onclick = () => {
+      const lang = getLang();
+      startVoiceCapture({
+        lang,
+        onState: (st) => {
+          vbtn.setAttribute('aria-pressed', String(st === 'listening'));
+          vbtn.classList.toggle('listening', st === 'listening');
+          vbtn.textContent = st === 'listening' ? `🔴 ${L('Listening…', 'Escuchando…')}` : `🎤 ${L('Voice', 'Voz')}`;
+        },
+        onResult: (transcript) => {
+          const parsed = parseVoiceExpense(transcript, Store.S, lang);
+          if (parsed.amt) {
+            f.amt.value = String(parsed.amt);
+            f.amt.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          if (parsed.note) f.note.value = parsed.note;
+          if (parsed.cat) {
+            DailyUI.qaCat = parsed.cat;
+            document.querySelectorAll('[data-qcat]').forEach((x) => x.setAttribute('aria-checked', String(x.dataset.qcat === parsed.cat)));
+            const h = document.getElementById('qalh');
+            if (h) h.textContent = linkText(Store.cur, DailyUI.qaCat);
+          }
+          persistQa();
+          Store.toast(L('Heard: “{txt}”', 'Escuchado: “{txt}”', { txt: transcript }));
+        },
+        onError: (err) => {
+          if (err === 'not-allowed') Store.toast(L('Microphone permission was denied.', 'Se denegó el permiso del micrófono.'));
+          else if (err !== 'no-speech' && err !== 'aborted') Store.toast(L('Could not capture voice. Try again.', 'No se pudo capturar la voz. Intenta de nuevo.'));
+        },
+      });
+    };
+  }
+
   f.onsubmit = (ev) => {
     ev.preventDefault();
     const amt = parseAmountField(f.amt.value);
@@ -204,6 +253,7 @@ export function wireDaily() {
     }
     const rc = [...DailyUI.qaRc];
     DailyUI.qaRc = [];
+    clearDraft(DRAFT_QA_KEY);
     addDaily(DailyUI.selDay, amt, DailyUI.qaCat, f.note.value.trim(), rc);
     const nfEl = document.querySelector('#qa [name=amt]');
     if (nfEl && matchMedia('(hover:hover)').matches) nfEl.focus();

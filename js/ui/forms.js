@@ -1,19 +1,45 @@
-/* Modals & forms: Income, Expense, Unified Purchase Log, Touch Paycheck Assign, Daily, Wrap-Up, Settings */
-import { CAT_COL, CURRENCIES, EXP_F, FONTS, GOALS, INC_F, LANGUAGES, PALETTES, SHAPES } from '../constants.js';
-import { exportModal, importModal, openBackup, saveBackup } from '../backup.js';
+/* Modals & forms: Income, Expense, Unified Purchase Log, Touch Paycheck Assign, Daily (drafts + voice + split), Catch-Up, Accounts, Wrap-Up, Settings */
+import { ACCOUNT_TYPES, CAT_COL, CURRENCIES, EXP_F, FONTS, GOALS, INC_F, LANGUAGES, PALETTES, SHAPES } from '../constants.js';
+import { exportBillsICS, exportModal, importModal, openBackup, saveBackup } from '../backup.js';
 import {
-  addM, catOpt, currencyLocale, dim, ds, ensureFontLoaded, esc, fm, fqExp, fqInc, getLang, getToday,
-  getTodayStr, kLabel, kp, L, lDate, mName, moN, nf, numOrNull, opts, pd, pluralWord, r2, rcN, sDate, setLocale, tc, uid,
+  addM, catOpt, currencyLocale, dim, ds, ensureFontLoaded, esc, fm, fqExp, fqInc, getCurrentMonthKey, getLang, getToday,
+  getTodayStr, getTodayUTC, kLabel, kp, L, lDate, mName, moN, nf, numOrNull, opts, pd, pluralWord, r2, rcN, sDate, setLocale, tc, uid,
 } from '../i18n.js';
 import {
-  actv, asgOf, cashflow, catColor, cfStart, dailyMap, dcDef, dcName, dcOf, debtStart,
-  ensureMonth, evalAmountExpr, extraChecks, fund, fundStart, getMonth, goalProgress,
-  hasData, limitState, lineName, linkSid, nEntries, paychecks, pcName, planned, suggestCore, totals,
+  actv, asgOf, calcStartBalFromToday, cashflow, catBucket, catColor, cfStart, dailyMap, dcDef, dcName, dcOf, debtStart,
+  ensureMonth, evalAmountExpr, expDates, extraChecks, fund, fundStart, getMonth, goalProgress,
+  hasData, isOccurrencePaid, limitState, lineName, linkSid, nEntries, paychecks, pcName, planned, snapshotNetWorth, suggestCore, totals,
 } from '../math.js';
 import { findDaily, rcField, rcSave, rcStats, rcThumb, rcViewer, wireRcField } from '../receipts.js';
 import { newDailyLine } from '../seed.js';
 import { Store } from '../storage.js';
+import { parseVoiceExpense, startVoiceCapture, supportsVoice } from '../voice.js';
 import { closeModal, confirmDialog, openModal } from './modal.js';
+
+const DRAFT_DAILY_KEY = 'mbp_draft_daily_v3';
+const DRAFT_QA_KEY = 'mbp_draft_qa_v3';
+
+export function loadDraft(key = DRAFT_DAILY_KEY) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveDraft(data, key = DRAFT_DAILY_KEY) {
+  try {
+    if (!data) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, JSON.stringify({ ...data, savedAt: Date.now() }));
+  } catch {}
+}
+
+export function clearDraft(key = DRAFT_DAILY_KEY) {
+  try { sessionStorage.removeItem(key); } catch {}
+}
+
+export { DRAFT_QA_KEY };
 
 export function applyLook() {
   const st = Store.S.settings;
@@ -749,42 +775,61 @@ export function assignModal(sid) {
   );
 }
 
-/* ---------- Daily Expense modal (with inline math, split across categories, and shared receipt) ---------- */
-export function dailyModal(id, date) {
+/* ---------- Daily Expense modal (inline math, split, shared receipt, draft auto-save, voice, URL/share prefill) ---------- */
+export function dailyModal(id, date, prefill = null) {
   const S = Store.S;
   const lang = getLang();
   const f = id ? findDaily(id) : null;
   if (id && !f) return;
   const todayStr = getTodayStr();
-  const it = f ? f.x : { date: date || todayStr, amt: '', cat: S.settings.lastCat || 'groceries', note: '' };
+  const draft = !f && !prefill ? loadDraft() : null;
+  const restoredDraft = !!(draft && (draft.amt || draft.note || (draft.rcs && draft.rcs.length) || draft.splitOn));
+
+  const it = f
+    ? f.x
+    : {
+      date: (prefill?.date && pd(prefill.date) ? prefill.date : null) || draft?.date || date || todayStr,
+      amt: prefill?.amt != null && prefill.amt !== '' ? String(prefill.amt) : (draft?.amt || ''),
+      cat: prefill?.cat || draft?.cat || S.settings.lastCat || 'groceries',
+      note: prefill?.note != null ? prefill.note : (draft?.note || ''),
+      rc: prefill?.rc ? [...prefill.rc] : (draft?.rcs ? [...draft.rcs] : []),
+    };
+
   let cat = dcOf(S, it.cat)?.id || S.settings.dcats[0].id;
   const rcs = [...(it.rc || [])];
-  let splitOn = false;
+  let splitOn = !f && !prefill && !!draft?.splitOn;
   const secondCat = (S.settings.dcats.find((x) => x.id !== cat) || S.settings.dcats[0]).id;
-  let splits = [
-    { cat, amt: '', note: '' },
-    { cat: secondCat, amt: '', note: '' },
-  ];
+  let splits = (!f && !prefill && Array.isArray(draft?.splits) && draft.splits.length >= 2)
+    ? draft.splits.map((x) => ({ cat: x.cat, amt: x.amt || '', note: x.note || '' }))
+    : [
+      { cat, amt: '', note: '' },
+      { cat: secondCat, amt: '', note: '' },
+    ];
 
   const catSelOpts = (sel) => S.settings.dcats.map((dc) => `<option value="${esc(dc.id)}"${dc.id === sel ? ' selected' : ''}>${esc(dc.emoji)} ${esc(dcName(dc, lang))}</option>`).join('');
+  const hasVoice = supportsVoice();
 
   openModal(
     `<form id="df" novalidate>
       <div class="secthead" style="margin-bottom:8px">
         <h2 id="dlgTitle">${f ? L('Edit daily expense', 'Editar gasto diario') : L('Add a daily expense', 'Añadir un gasto diario')}</h2>
-        <button type="button" class="fchip" id="dsplitBtn" aria-pressed="false">✂ ${L('Split', 'Dividir')}</button>
+        <div class="row">
+          ${hasVoice ? `<button type="button" class="fchip voice-btn" id="dvoiceBtn" aria-pressed="false" title="${L('Speak an expense (e.g. 14.50 coffee Starbucks)', 'Dicta un gasto (p. ej. 14.50 café Starbucks)')}">🎤 ${L('Voice', 'Voz')}</button>` : ''}
+          <button type="button" class="fchip" id="dsplitBtn" aria-pressed="${splitOn}">✂ ${L('Split', 'Dividir')}</button>
+        </div>
       </div>
+      ${restoredDraft ? `<div class="draft-pill" id="ddraftPill"><span>📝 ${L('Draft restored from earlier', 'Borrador recuperado')}</span><button type="button" class="link" id="ddraftClr">${L('Clear', 'Borrar')}</button></div>` : ''}
       ${f ? '' : favRow('data-mfav')}
       <label class="bigamt math-wrap">
-        <span id="damtLab">${L('Amount', 'Monto')} <span class="hint">${L('supports math like 48/2 or 12+4.5', 'acepta cálculos como 48/2 o 12+4.5')}</span></span>
+        <span id="damtLab">${splitOn ? L('Total amount', 'Monto total') : L('Amount', 'Monto')} <span class="hint">${L('supports math like 48/2 or 12+4.5', 'acepta cálculos como 48/2 o 12+4.5')}</span></span>
         <input name="amt" type="text" inputmode="decimal" placeholder="0.00" value="${esc(it.amt)}" autofocus>
         <span id="dmath" class="math-prev" hidden></span>
       </label>
-      <div id="dsingleCat">
+      <div id="dsingleCat"${splitOn ? ' hidden' : ''}>
         ${catChips(cat, 'mcat')}
         <p class="mute linkhint"><span id="lh">${esc(linkText(it.date.slice(0, 7), cat))}</span> · <button type="button" class="link" id="dlkset" style="color:var(--acc)">${L('Change link', 'Cambiar vínculo')}</button></p>
       </div>
-      <div id="dsplitBox" class="split-box" hidden>
+      <div id="dsplitBox" class="split-box"${splitOn ? '' : ' hidden'}>
         <div class="split-head">
           <span class="tlab">${L('Split across categories', 'Dividir entre categorías')}</span>
           <span id="dsplitRem" class="split-rem"></span>
@@ -805,6 +850,20 @@ export function dailyModal(id, date) {
       const rcDraw = wireRcField(d, rcs);
       wireMathInput(fmEl.amt, d.querySelector('#dmath'));
       const lh = () => (d.querySelector('#lh').textContent = linkText((fmEl.date.value || todayStr).slice(0, 7), cat));
+
+      const persistDraft = () => {
+        if (f) return;
+        const hasVal = fmEl.amt.value.trim() || fmEl.note.value.trim() || rcs.length || splitOn;
+        if (!hasVal) clearDraft();
+        else saveDraft({ amt: fmEl.amt.value, cat, note: fmEl.note.value, date: fmEl.date.value, rcs: [...rcs], splitOn, splits });
+      };
+
+      const selectCat = (newCat) => {
+        cat = dcOf(S, newCat)?.id || cat;
+        d.querySelectorAll('[data-mcat]').forEach((x) => x.setAttribute('aria-checked', String(x.dataset.mcat === cat)));
+        lh();
+        persistDraft();
+      };
 
       const updateRem = () => {
         if (!splitOn) return;
@@ -843,7 +902,6 @@ export function dailyModal(id, date) {
           const field = el.dataset.sp;
           const sync = () => {
             splits[idx][field] = el.value;
-            // Auto-fill the last row when editing the first row in a 2-way split with a known total
             if (field === 'amt' && splits.length === 2 && idx === 0) {
               const tot = parseAmountField(fmEl.amt.value);
               const firstVal = parseAmountField(el.value);
@@ -855,15 +913,19 @@ export function dailyModal(id, date) {
               }
             }
             updateRem();
+            persistDraft();
           };
           el.addEventListener(field === 'cat' ? 'change' : 'input', sync);
         });
         box.querySelectorAll('[data-sp-rm]').forEach((b) => (b.onclick = () => {
           splits.splice(+b.dataset.spRm, 1);
           drawSplits();
+          persistDraft();
         }));
         updateRem();
       };
+
+      if (splitOn) drawSplits();
 
       const toggleSplit = () => {
         splitOn = !splitOn;
@@ -882,7 +944,53 @@ export function dailyModal(id, date) {
           }
           drawSplits();
         }
+        persistDraft();
       };
+
+      const draftClr = d.querySelector('#ddraftClr');
+      if (draftClr) {
+        draftClr.onclick = () => {
+          clearDraft();
+          fmEl.amt.value = '';
+          fmEl.note.value = '';
+          fmEl.date.value = date || todayStr;
+          rcs.length = 0;
+          rcDraw();
+          if (splitOn) toggleSplit();
+          d.querySelector('#ddraftPill')?.remove();
+          fmEl.amt.focus();
+        };
+      }
+
+      const vbtn = d.querySelector('#dvoiceBtn');
+      const runVoice = () => {
+        if (!vbtn) return;
+        startVoiceCapture({
+          lang,
+          onState: (st) => {
+            vbtn.setAttribute('aria-pressed', String(st === 'listening'));
+            vbtn.classList.toggle('listening', st === 'listening');
+            vbtn.textContent = st === 'listening' ? `🔴 ${L('Listening…', 'Escuchando…')}` : `🎤 ${L('Voice', 'Voz')}`;
+          },
+          onResult: (transcript) => {
+            const parsed = parseVoiceExpense(transcript, S, lang);
+            if (parsed.amt) {
+              fmEl.amt.value = String(parsed.amt);
+              fmEl.amt.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (parsed.note) fmEl.note.value = parsed.note;
+            if (parsed.cat) selectCat(parsed.cat);
+            persistDraft();
+            Store.toast(L('Heard: “{txt}”', 'Escuchado: “{txt}”', { txt: transcript }));
+          },
+          onError: (err) => {
+            if (err === 'not-allowed') Store.toast(L('Microphone permission was denied.', 'Se denegó el permiso del micrófono.'));
+            else if (err !== 'no-speech' && err !== 'aborted') Store.toast(L('Could not capture voice. Try again.', 'No se pudo capturar la voz. Intenta de nuevo.'));
+          },
+        });
+      };
+      if (vbtn) vbtn.onclick = runVoice;
+      if (prefill?.autoVoice && hasVoice) setTimeout(runVoice, 250);
 
       d.querySelector('#dsplitBtn').onclick = toggleSplit;
       d.querySelector('#dsplitAdd').onclick = () => {
@@ -890,18 +998,17 @@ export function dailyModal(id, date) {
         const nextCat = (S.settings.dcats.find((x) => !usedCats.has(x.id)) || S.settings.dcats[0]).id;
         splits.push({ cat: nextCat, amt: '', note: '' });
         drawSplits();
+        persistDraft();
       };
-      fmEl.amt.addEventListener('input', updateRem);
+      fmEl.amt.addEventListener('input', () => { updateRem(); persistDraft(); });
+      fmEl.note.addEventListener('input', persistDraft);
+      fmEl.date.addEventListener('change', () => { lh(); persistDraft(); });
 
-      d.querySelectorAll('[data-mcat]').forEach((b) => (b.onclick = () => {
-        cat = b.dataset.mcat;
-        d.querySelectorAll('[data-mcat]').forEach((x) => x.setAttribute('aria-checked', x === b));
-        lh();
-      }));
-      fmEl.date.addEventListener('change', lh);
+      d.querySelectorAll('[data-mcat]').forEach((b) => (b.onclick = () => selectCat(b.dataset.mcat)));
       d.querySelector('#dlkset').onclick = () => { closeModal(); settingsModal('daily'); };
       d.querySelectorAll('[data-mfav]').forEach((b) => (b.onclick = () => {
         const dt = pd(fmEl.date.value) ? fmEl.date.value : todayStr;
+        clearDraft();
         closeModal();
         useFav(b.dataset.mfav, dt);
       }));
@@ -939,6 +1046,7 @@ export function dailyModal(id, date) {
             target.push(entry);
           }
           S.settings.lastCat = validSplits[0].cat;
+          clearDraft();
           Store.commit();
           Store.toast(L('Saved split expense ({n} parts · {amt}).', 'Gasto dividido guardado ({n} partes · {amt}).', { n: validSplits.length, amt: fm(sum) }), true);
           if (more && !f) {
@@ -970,12 +1078,151 @@ export function dailyModal(id, date) {
           Store.toast(L('Expense updated.', 'Gasto actualizado.'), true);
           return;
         }
+        clearDraft();
         addDaily(dt, amt, cat, fmEl.note.value.trim(), rcs);
         if (more) { fmEl.amt.value = ''; fmEl.note.value = ''; d.querySelector('#dmath').hidden = true; rcs.length = 0; rcDraw(); fmEl.amt.focus(); }
         else closeModal();
       };
       fmEl.onsubmit = (ev) => { ev.preventDefault(); go(false); };
       if (!f) d.querySelector('#dmore').onclick = () => go(true);
+    }
+  );
+}
+
+/* ---------- Guilt-Free Catch-Up / Fresh Start modal ---------- */
+export function catchUpModal() {
+  const S = Store.S;
+  const now = getToday();
+  const curM = getCurrentMonthKey(now);
+  const t0 = getTodayUTC(now);
+  const m = getMonth(S, curM);
+  const st = cfStart(S, curM, Store.memo, Store.cfMemo);
+  const projToday = st != null
+    ? (cashflow(S, curM, st.v, Store.memo).days.find((d) => d.t === t0)?.end ?? st.v)
+    : '';
+
+  const pastUnpaid = (m.expenses || []).filter((e) => {
+    if (e.paid) return false;
+    const dts = expDates(e, curM).filter((t) => t != null && t < t0);
+    return dts.length > 0 && dts.some((t) => !isOccurrencePaid(e, ds(t)));
+  });
+
+  openModal(
+    `<form id="cuf" novalidate>
+      <h2 id="dlgTitle">🌿 ${L('Catch up from today', 'Ponerse al día desde hoy')}</h2>
+      <p class="mute" style="margin:0">${L('Missed a few days or weeks? No need to log old receipts. Just enter your checking balance right now and check off past bills so your forecast is fresh from today.', '¿Pasaron varios días sin anotar? No hace falta registrar recibos viejos. Escribe tu saldo actual y marca los pagos pasados para seguir desde hoy.')}</p>
+      <label>${L('Checking balance right now ({date})', 'Saldo actual en tu cuenta ({date})', { date: sDate(t0) })}
+        <input name="curbal" type="number" step="0.01" inputmode="decimal" value="${projToday !== '' ? Number(projToday).toFixed(2) : ''}" placeholder="0.00" autofocus>
+        <span class="hint">${L('We’ll align this month’s Cash Flow starting balance automatically so today matches your bank.', 'Ajustaremos automáticamente el saldo inicial del mes para que hoy coincida con tu banco.')}</span>
+      </label>
+      ${pastUnpaid.length ? `<div class="wrap-sec">
+        <h3>${L('Bills due before today', 'Pagos con fecha anterior a hoy')}</h3>
+        <div style="display:grid;gap:8px">${pastUnpaid.map((e) => `<label class="check"><input type="checkbox" name="paidSid" value="${esc(e.sid)}" checked><span><b>${esc(e.name)}</b> <span class="mute">· ${fm(planned(S, e, curM, Store.memo))}</span></span></label>`).join('')}</div>
+      </div>` : `<p class="ok" style="margin:0">✓ ${L('All past-due bills this month are already marked paid.', 'Todos los pagos vencidos de este mes ya están marcados como pagados.')}</p>`}
+      <div class="actions">
+        <span class="sp"></span>
+        <button type="button" class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button>
+        <button class="btn primary">${L('Resume fresh from today', 'Seguir al día desde hoy')}</button>
+      </div>
+    </form>`,
+    (d) => {
+      const form = d.querySelector('#cuf');
+      form.onsubmit = (ev) => {
+        ev.preventDefault();
+        const balRaw = form.curbal.value.trim();
+        const checkedSids = [...form.querySelectorAll('input[name="paidSid"]:checked')].map((x) => x.value);
+        Store.checkpoint();
+        const targetM = ensureMonth(S, curM);
+        for (const sid of checkedSids) {
+          const e = targetM.expenses.find((x) => x.sid === sid);
+          if (e) {
+            e.paid = true;
+            if (actv(S, e, curM, Store.memo) == null) e.actual = planned(S, e, curM, Store.memo);
+          }
+        }
+        if (balRaw !== '' && isFinite(+balRaw)) {
+          Store.memo = {};
+          targetM.startBal = calcStartBalFromToday(S, curM, +balRaw, now, Store.memo);
+        }
+        S.settings.lastCatchUpAt = Date.now();
+        S.settings.catchUpSnoozeUntil = null;
+        Store.cur = curM;
+        closeModal();
+        Store.commit();
+        Store.toast(L('All caught up! Your forecast is fresh from today.', '¡Al día! Tu pronóstico está actualizado desde hoy.'), true);
+      };
+    }
+  );
+}
+
+/* ---------- Multi-Account & Net Worth modal ---------- */
+export function accountModal(id = null) {
+  const S = Store.S;
+  const ex = id ? S.settings.accounts.find((a) => a.id === id) : null;
+  if (id && !ex) return;
+  const it = ex || { name: '', type: 'checking', balance: '' };
+  const typeOpts = ACCOUNT_TYPES.map((t) => `<option value="${t.id}"${t.id === it.type ? ' selected' : ''}>${t.emoji} ${esc(L(t.en, t.es))}</option>`).join('');
+
+  openModal(
+    `<form id="af" novalidate>
+      <h2 id="dlgTitle">${ex ? L('Edit account', 'Editar cuenta') : L('Add an account', 'Añadir una cuenta')}</h2>
+      <label>${L('Account name', 'Nombre de la cuenta')}<input name="name" required maxlength="50" value="${esc(it.name)}" placeholder="${L('e.g. Main checking, Visa Sapphire', 'p. ej. Cuenta principal, Visa')}" autofocus></label>
+      <div class="two">
+        <label>${L('Type', 'Tipo')}<select name="type">${typeOpts}</select></label>
+        <label><span id="ablab">${L('Current balance', 'Saldo actual')}</span><input name="balance" type="number" step="0.01" inputmode="decimal" required value="${esc(it.balance)}" placeholder="0.00"></label>
+      </div>
+      <p class="note" id="acreditNote" hidden>${L('For credit cards, enter what you currently owe as a positive number (e.g. 450). We subtract it from your assets to calculate net worth.', 'Para tarjetas de crédito, escribe lo que debes en positivo (p. ej. 450). Se resta de tus activos para calcular tu patrimonio neto.')}</p>
+      <p id="aerr" class="bad" hidden></p>
+      <div class="actions">
+        ${ex ? `<button type="button" class="btn danger" id="adel">${L('Delete', 'Eliminar')}</button>` : ''}
+        <span class="sp"></span>
+        <button type="button" class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button>
+        <button class="btn primary">${L('Save', 'Guardar')}</button>
+      </div>
+    </form>`,
+    (d) => {
+      const f = d.querySelector('#af');
+      const updNote = () => {
+        const isCC = f.type.value === 'credit';
+        d.querySelector('#acreditNote').hidden = !isCC;
+        d.querySelector('#ablab').textContent = isCC ? L('Amount owed', 'Saldo adeudado') : L('Current balance', 'Saldo actual');
+      };
+      f.type.onchange = updNote;
+      updNote();
+
+      if (ex) {
+        d.querySelector('#adel').onclick = () => {
+          Store.checkpoint();
+          S.settings.accounts = S.settings.accounts.filter((a) => a.id !== ex.id);
+          snapshotNetWorth(S, Store.cur);
+          closeModal();
+          Store.commit();
+          Store.toast(L('Account removed.', 'Cuenta eliminada.'), true);
+        };
+      }
+
+      f.onsubmit = (ev) => {
+        ev.preventDefault();
+        const name = f.name.value.trim();
+        const bal = f.balance.value.trim();
+        const err = (t) => { const e = d.querySelector('#aerr'); e.textContent = t; e.hidden = false; };
+        if (!name) return err(L('Give this account a name.', 'Ponle un nombre a esta cuenta.'));
+        if (bal === '' || !isFinite(+bal)) return err(L('Enter the current balance.', 'Escribe el saldo actual.'));
+        Store.checkpoint();
+        const entry = {
+          id: ex ? ex.id : 'acc_' + uid(),
+          name,
+          type: f.type.value,
+          balance: f.type.value === 'credit' ? Math.abs(r2(+bal)) : r2(+bal),
+          updatedAt: Date.now(),
+        };
+        if (ex) Object.assign(ex, entry);
+        else S.settings.accounts.push(entry);
+        snapshotNetWorth(S, Store.cur);
+        closeModal();
+        Store.commit();
+        Store.toast(ex ? L('Account updated.', 'Cuenta actualizada.') : L('Account added.', 'Cuenta añadida.'), true);
+      };
     }
   );
 }
@@ -1113,6 +1360,8 @@ export function settingsModal(initialTab) {
       body = lookPickers(st);
     } else if (setTab === 'daily') {
       const nolines = !getMonth(S, cur).expenses.length;
+      const baseUrl = `${location.origin}${location.pathname}`;
+      const shortcutUrl = `${baseUrl}?add=1&amt=12.50&note=Coffee`;
       body = `<p class="mute" style="margin:0 0 12px;font-size:14px">${L('Daily expenses count toward a budget line, so planned vs. spent stays accurate. Pick your main day-to-day line, or point individual categories (like Groceries) to their own line.', 'Los gastos diarios cuentan para una partida del presupuesto, así lo previsto y lo gastado cuadran. Elige tu partida principal o apunta cada categoría a la suya.')}</p>
         <label class="setrow"><b>${L('Daily expenses count toward', 'Los gastos diarios cuentan para')}</b><select id="dline">${lineOpts(st.dailyLine, L('Nothing: track them separately', 'Nada: llevarlos aparte'))}</select></label>
         ${nolines ? `<p class="note">${L('{m} has no budget lines yet.', '{m} todavía no tiene partidas.', { m: kLabel(cur) })} <button type="button" class="link" id="mkline" style="color:var(--acc)">${L('+ Create “Daily spending”', '+ Crear “Gastos diarios”')}</button></p>` : !st.dailyLine ? `<p class="note"><button type="button" class="link" id="mkline" style="color:var(--acc)">${L('+ Create a “Daily spending” line', '+ Crear una partida “Gastos diarios”')}</button></p>` : ''}
@@ -1121,13 +1370,21 @@ export function settingsModal(initialTab) {
         <div class="dcedit">${st.dcats.map((dc) => `<div class="dcrow" data-dc="${esc(dc.id)}"><input class="emo" maxlength="4" value="${esc(dc.emoji)}" aria-label="Emoji" data-dce="emoji"><input type="color" value="${esc(dc.color)}" aria-label="Color" data-dce="color"><input value="${esc(dcName(dc, lang))}" maxlength="30" aria-label="${L('Name', 'Nombre')}" data-dce="name"><select data-dce="link" aria-label="${L('Counts toward', 'Cuenta para')}">${lineOpts(dc.link, L('Same as above', 'Igual que arriba'))}</select><input data-dce="limit" type="number" min="0" step="1" inputmode="decimal" value="${+dc.limit > 0 ? esc(dc.limit) : ''}" placeholder="${L('No limit', 'Sin límite')}" aria-label="${L('Monthly limit', 'Límite mensual')}">${usedD.has(dc.id) || st.dcats.length < 2 ? '<span></span>' : `<button type="button" class="link rmx" data-rmdc="${esc(dc.id)}" aria-label="${L('Remove', 'Quitar')}">×</button>`}</div>`).join('')}</div>
         <div style="display:flex;gap:8px;margin-top:10px"><input id="ndc" placeholder="${L('New daily category', 'Nueva categoría diaria')}" maxlength="30"><button class="btn" id="adc">${L('Add', 'Añadir')}</button></div>
         <h3 class="seth">⭐ ${L('Favorites', 'Favoritos')}</h3>
-        ${st.favs.length ? `<div class="dcedit">${st.favs.map((fv) => { const dc = dcOf(S, fv.cat); return `<div class="favedit" data-fv="${esc(fv.id)}"><span class="dbadge sm" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><input data-fve="note" maxlength="40" value="${esc(fv.note)}" placeholder="${esc(dcName(dc, lang))}" aria-label="${L('Name', 'Nombre')}"><input data-fve="amt" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(fv.amt)}" aria-label="${L('Amount', 'Monto')}"><button type="button" class="link rmx" data-rmfv="${esc(fv.id)}" aria-label="${L('Remove', 'Quitar')}">×</button></div>`; }).join('')}</div>` : `<p class="mute" style="font-size:14px;margin:0">${L('No favorites yet. In Daily, tap ☆ next to any expense to add it here.', 'Aún no hay favoritos. En Diario, toca ☆ junto a cualquier gasto para añadirlo aquí.')}</p>`}`;
+        ${st.favs.length ? `<div class="dcedit">${st.favs.map((fv) => { const dc = dcOf(S, fv.cat); return `<div class="favedit" data-fv="${esc(fv.id)}"><span class="dbadge sm" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><input data-fve="note" maxlength="40" value="${esc(fv.note)}" placeholder="${esc(dcName(dc, lang))}" aria-label="${L('Name', 'Nombre')}"><input data-fve="amt" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(fv.amt)}" aria-label="${L('Amount', 'Monto')}"><button type="button" class="link rmx" data-rmfv="${esc(fv.id)}" aria-label="${L('Remove', 'Quitar')}">×</button></div>`; }).join('')}</div>` : `<p class="mute" style="font-size:14px;margin:0">${L('No favorites yet. In Daily, tap ☆ next to any expense to add it here.', 'Aún no hay favoritos. En Diario, toca ☆ junto a cualquier gasto para añadirlo aquí.')}</p>`}
+        <div class="savebox"><h3 class="seth">⚡ ${L('Apple Pay / iOS Shortcut auto-log', 'Atajo automático para Apple Pay / iOS')}</h3>
+          <p class="mute">${L('Open this URL with an iOS Shortcuts Transaction automation (pass Amount & Merchant into amt & note) to log card taps instantly — zero bank login needed.', 'Abre esta URL con una automatización de Transacción en Atajos de iOS (pasa Monto y Comercio a amt y note) para registrar pagos al instante sin conectar tu banco.')}</p>
+          <div class="sc-row"><code id="scUrl">${esc(shortcutUrl)}</code><button type="button" class="btn small" id="scCopy">${L('Copy URL', 'Copiar URL')}</button></div>
+        </div>`;
     } else if (setTab === 'budget') {
+      const bLabels = { need: L('Need', 'Necesidad'), want: L('Want', 'Deseo'), save: L('Savings', 'Ahorro') };
       body = `<label class="check" style="display:flex;gap:10px;align-items:flex-start;font-weight:500"><input type="checkbox" id="roll"${st.rollover ? ' checked' : ''}><span><b>${L('Roll unspent money into next month', 'Pasar el dinero no gastado al mes siguiente')}</b><br><span class="mute">${L('Last month’s income minus what you spent shows up as a “Carryover” you can assign.', 'Los ingresos del mes pasado menos lo gastado aparecen como un “Arrastre” que puedes asignar.')}</span></span></label>
-        <h3 class="seth">${L('Budget categories', 'Categorías del presupuesto')}</h3>
-        <div class="catlist" id="cats">${st.categories.map((c) => `<span><input type="color" value="${esc(catColor(S, c))}" data-ccol="${esc(c)}" aria-label="${L('Color for', 'Color de')} ${esc(tc(c))}">${esc(tc(c))}${used.has(c) || st.categories.length < 2 ? '' : `<button type="button" data-rm="${esc(c)}" aria-label="${L('Remove', 'Quitar')} ${esc(tc(c))}">×</button>`}</span>`).join('')}</div>
-        <div style="display:flex;gap:8px"><input id="ncat" placeholder="${L('New category', 'Nueva categoría')}" maxlength="30"><button class="btn" id="acat">${L('Add', 'Añadir')}</button></div>
-        <p class="mute" style="font-size:13px;margin:6px 0 0">${L('Tap a color dot to change it. A category can be removed once nothing uses it.', 'Toca un color para cambiarlo. Una categoría se puede quitar cuando nada la use.')}</p>
+        <h3 class="seth">${L('Budget categories & 50/30/20 buckets', 'Categorías y grupos 50/30/20')}</h3>
+        <div class="catb-list" id="cats">${st.categories.map((c) => {
+          const bk = catBucket(S, c);
+          return `<div class="catb-row"><span class="catb-name"><input type="color" value="${esc(catColor(S, c))}" data-ccol="${esc(c)}" aria-label="${L('Color for', 'Color de')} ${esc(tc(c))}"><b>${esc(tc(c))}</b></span><select class="catb-sel" data-cbucket="${esc(c)}" aria-label="${L('50/30/20 group', 'Grupo 50/30/20')}">${Object.entries(bLabels).map(([k, l]) => `<option value="${k}"${bk === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${used.has(c) || st.categories.length < 2 ? '<span></span>' : `<button type="button" class="link rmx" data-rm="${esc(c)}" aria-label="${L('Remove', 'Quitar')} ${esc(tc(c))}">×</button>`}</div>`;
+        }).join('')}</div>
+        <div style="display:flex;gap:8px;margin-top:8px"><input id="ncat" placeholder="${L('New category', 'Nueva categoría')}" maxlength="30"><button class="btn" id="acat">${L('Add', 'Añadir')}</button></div>
+        <p class="mute" style="font-size:13px;margin:6px 0 0">${L('Tap a color dot to change it, or set Need / Want / Savings for your 50/30/20 split in Insights.', 'Toca el color para cambiarlo o elige Necesidad / Deseo / Ahorro para tu reparto 50/30/20 en Informes.')}</p>
         <h3 class="seth">${L('Your goals', 'Tus metas')}</h3>
         <div class="tchips">${Object.entries(GOALS).map(([k, g]) => `<button type="button" class="tchip" data-goal="${k}" aria-pressed="${st.goals.includes(k)}">${g[0]} ${L(g[1], g[2])}</button>`).join('')}</div>`;
     } else {
@@ -1138,15 +1395,15 @@ export function settingsModal(initialTab) {
         ${runtimeHooks.isHosted() && !runtimeHooks.isInstalled() ? `<div class="savebox"><h3 class="seth">📱 ${L('Install it like an app', 'Instálala como una app')}</h3>
         <p class="mute">${L('Get an icon on your home screen. It opens full screen, works offline and keeps your data on this device.', 'Ten un icono en tu pantalla de inicio. Se abre a pantalla completa, funciona sin conexión y guarda tus datos en este dispositivo.')}</p>
         ${instEvt ? `<div class="actions" style="margin-top:8px"><button class="btn primary" id="sinst">📲 ${L('Install app', 'Instalar app')}</button></div>` : `<p class="insthow">${/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document ? L('In Safari, tap <b>Share</b> <span aria-hidden="true">⬆</span> and then <b>Add to Home Screen</b>.', 'En Safari, toca <b>Compartir</b> <span aria-hidden="true">⬆</span> y luego <b>Añadir a pantalla de inicio</b>.') : L('In Chrome or Edge, open the browser menu <b>⋮</b> and choose <b>Install app</b> or <b>Add to Home screen</b>.', 'En Chrome o Edge, abre el menú del navegador <b>⋮</b> y elige <b>Instalar app</b> o <b>Añadir a pantalla de inicio</b>.')}</p>`}</div>` : ''}
-        <div class="savebox"><h3 class="seth">💾 ${L('Full backup (with receipts)', 'Copia completa (con recibos)')}</h3>
-        <p class="mute">${L('One JSON file containing every month, setting, and receipt photo. Open it on any device to restore.', 'Un archivo JSON con todos los meses, ajustes y fotos de recibos. Ábrelo en cualquier dispositivo para restaurar.')}</p>
+        <div class="savebox"><h3 class="seth">💾 ${L('Full backup & Partner Merge', 'Copia completa y combinación en pareja')}</h3>
+        <p class="mute">${L('One JSON file containing every month, account, setting, and receipt photo. Share it with your partner or another device to merge cleanly without overwriting.', 'Un archivo JSON con todos los meses, cuentas, ajustes y recibos. Compártelo con tu pareja u otro dispositivo para combinarlo sin sobrescribir.')}</p>
         <div class="storstat">
           <div><b>${esc(lastBk)}</b><span>${L('Last backup', 'Última copia')}</span></div>
           <div><b id="storUsage">${fmtBytes(jsonBytes)}</b><span id="storSub">${L('Budget data · checking receipts…', 'Datos del presupuesto · comprobando recibos…')}</span></div>
         </div>
-        <div class="actions" style="margin-top:10px"><button class="btn primary" id="sbk">💾 ${L('Save backup file', 'Guardar copia')}</button><button class="btn" id="sopen">📂 ${L('Open backup file', 'Abrir copia')}</button></div></div>
-        <h3 class="seth">${L('Spreadsheet & setup', 'Hoja de cálculo y configuración')}</h3>
-        <div class="actions" style="margin-top:0"><button class="btn" id="sexp">${L('Export CSV', 'Exportar CSV')}</button><button class="btn" id="simp">${L('Import CSV', 'Importar CSV')}</button><button class="btn" id="sob">✨ ${L('Run setup again', 'Repetir la configuración')}</button></div>
+        <div class="actions" style="margin-top:10px"><button class="btn primary" id="sbk">💾 ${L('Save backup file', 'Guardar copia')}</button><button class="btn" id="smerge">🤝 ${L('Merge partner backup', 'Combinar copia')}</button><button class="btn" id="sopen">📂 ${L('Open / restore', 'Abrir / restaurar')}</button></div></div>
+        <h3 class="seth">${L('Calendar, spreadsheet & setup', 'Calendario, hoja de cálculo y configuración')}</h3>
+        <div class="actions" style="margin-top:0"><button class="btn" id="sics">📅 ${L('Export bills (.ics)', 'Exportar pagos (.ics)')}</button><button class="btn" id="sexp">${L('Export CSV', 'Exportar CSV')}</button><button class="btn" id="simp">${L('Import CSV', 'Importar CSV')}</button><button class="btn" id="sob">✨ ${L('Run setup again', 'Repetir la configuración')}</button></div>
         <div class="actions"><button class="btn danger" id="clrM">${L('Clear {m}', 'Borrar {m}', { m: kLabel(cur) })}</button><button class="btn danger" id="clrA">${L('Delete everything', 'Borrar todo')}</button></div>`;
     }
 
@@ -1186,11 +1443,27 @@ export function settingsModal(initialTab) {
       const add = () => { const v = q('#ndc').value.trim(); if (!v) return; Store.checkpoint(); const i = st.dcats.length; st.dcats.push({ id: 'c' + uid(), emoji: '🏷️', color: CAT_COL[i % CAT_COL.length], name: v, link: null }); Store.commit(); draw(d); };
       q('#adc').onclick = add;
       q('#ndc').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+      if (q('#scCopy')) {
+        q('#scCopy').onclick = async () => {
+          const url = q('#scUrl').textContent;
+          try {
+            await navigator.clipboard.writeText(url);
+            Store.toast(L('Shortcut URL copied!', '¡URL del atajo copiada!'));
+          } catch {
+            Store.toast(url);
+          }
+        };
+      }
     }
     if (setTab === 'budget') {
       q('#roll').onchange = (e) => { st.rollover = e.target.checked; Store.commit(); };
       d.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { st.categories = st.categories.filter((x) => x !== b.dataset.rm); Store.commit(); draw(d); }));
       d.querySelectorAll('[data-ccol]').forEach((i) => (i.onchange = () => { st.catColors[i.dataset.ccol] = i.value; Store.commit(); }));
+      d.querySelectorAll('[data-cbucket]').forEach((sel) => (sel.onchange = () => {
+        st.catBuckets = st.catBuckets || {};
+        st.catBuckets[sel.dataset.cbucket] = sel.value;
+        Store.commit();
+      }));
       const addc = () => { const v = q('#ncat').value.trim(); if (v && !st.categories.includes(v)) { st.categories.push(v); Store.commit(); } draw(d); };
       q('#acat').onclick = addc;
       q('#ncat').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addc(); } };
@@ -1217,9 +1490,11 @@ export function settingsModal(initialTab) {
         } catch {}
         draw(d);
       });
+      q('#sics').onclick = () => exportBillsICS(3);
       q('#sexp').onclick = exportModal;
       q('#sbk').onclick = async () => { await saveBackup(); if (d.isConnected) draw(d); };
-      q('#sopen').onclick = openBackup;
+      q('#smerge').onclick = () => openBackup('merge');
+      q('#sopen').onclick = () => openBackup('replace');
       q('#simp').onclick = importModal;
       q('#sob').onclick = () => { closeModal(); runtimeHooks.onRunSetup(); };
       q('#clrM').onclick = () => confirmDialog({

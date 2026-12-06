@@ -1,7 +1,8 @@
-/* Offline support for Monthly Budget Planner v2 (zero-build ES modules).
+/* Offline support for Monthly Budget Planner v3.0 (zero-build ES modules + Web Share Target).
    HTML & JS/CSS use network-first so GitHub Pages updates appear quickly, falling back to cache offline.
    Icons and Google Fonts use cache-first with background revalidation. Bump V whenever CORE changes. */
-const V = 'budget-v2.2';
+const V = 'budget-v3.0';
+const SHARE_CACHE = 'budget-share-inbox';
 const CORE = [
   './',
   './index.html',
@@ -18,6 +19,9 @@ const CORE = [
   './js/locales/pt.js',
   './js/math.js',
   './js/csv.js',
+  './js/ics.js',
+  './js/merge.js',
+  './js/voice.js',
   './js/storage.js',
   './js/receipts.js',
   './js/backup.js',
@@ -46,7 +50,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((ks) => Promise.all(ks.filter((k) => k !== V).map((k) => caches.delete(k))))
+      .then((ks) => Promise.all(ks.filter((k) => k !== V && k !== SHARE_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -57,8 +61,34 @@ self.addEventListener('message', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const r = e.request;
-  if (r.method !== 'GET') return;
   const u = new URL(r.url);
+
+  /* Web Share Target handler: stores shared receipt file in local Cache Storage and redirects to ?shared=1 */
+  if (r.method === 'POST' && u.origin === location.origin && u.searchParams.get('share') === '1') {
+    e.respondWith((async () => {
+      try {
+        const fd = await r.formData();
+        const file = fd.get('receipt');
+        const text = [fd.get('title'), fd.get('text')].filter(Boolean).join(' ').trim();
+        if (file && typeof file.arrayBuffer === 'function' && file.size > 0) {
+          const box = await caches.open(SHARE_CACHE);
+          const headers = new Headers({
+            'Content-Type': file.type || 'image/jpeg',
+            'X-File-Name': encodeURIComponent(file.name || 'receipt.jpg'),
+          });
+          await box.put('./__shared_receipt__', new Response(file, { headers }));
+        }
+        const qp = new URLSearchParams({ shared: '1' });
+        if (text) qp.set('note', text.slice(0, 60));
+        return Response.redirect(`./?${qp.toString()}`, 303);
+      } catch {
+        return Response.redirect('./?add=1', 303);
+      }
+    })());
+    return;
+  }
+
+  if (r.method !== 'GET') return;
 
   if (r.mode === 'navigate' || (u.origin === location.origin && /\.(html|js|css)$/.test(u.pathname))) {
     e.respondWith(

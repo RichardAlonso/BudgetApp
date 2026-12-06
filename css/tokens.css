@@ -15,6 +15,8 @@
   --warn: light-dark(#8a5a00, #e8b44f);
   --warnsoft: light-dark(#fbf1dc, #33280f);
   --shadow: light-dark(0 10px 40px rgba(20, 22, 26, 0.16), 0 10px 40px rgba(0, 0, 0, 0.6));
+  --card-shadow: light-dark(0 1px 3px rgba(20, 22, 26, 0.05), 0 1px 4px rgba(0, 0, 0, 0.25));
+  --card-hover: light-dark(0 6px 20px rgba(20, 22, 26, 0.08), 0 8px 24px rgba(0, 0, 0, 0.4));
   --hf: "Libre Caslon Text", Georgia, serif;
   --bf: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --hw: 400;
@@ -169,6 +171,10 @@
 :root[data-privacy="blur"] input.cell,
 :root[data-privacy="blur"] input[data-startbal],
 :root[data-privacy="blur"] input[data-extra],
+:root[data-privacy="blur"] .sts-num,
+:root[data-privacy="blur"] .acard-bal,
+:root[data-privacy="blur"] .sts-nwpill b,
+:root[data-privacy="blur"] .sub-list .num,
 :root[data-privacy="blur"] #sub {
   filter: blur(7px);
   user-select: none;
