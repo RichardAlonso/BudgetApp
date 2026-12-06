@@ -1,0 +1,159 @@
+/* Hub 2: Daily Spending Calendar, heatmap, day panel with inline math Quick-Add, receipts */
+import {
+  addM, cap, dfmt, dim, ds, esc, fDate, fm, fm0, getLang, getToday, getTodayStr,
+  kLabel, kp, kShort, L, pd, plural, r2, rcN, sDate, wdShort, wk0,
+} from '../i18n.js';
+import {
+  actv, catColor, dailyMap, dailyStatus, dcName, dcOf, getMonth, limitState, lineName, linkSid, planned,
+} from '../math.js';
+import { rcGallery, rcThumb } from '../receipts.js';
+import { Store } from '../storage.js';
+import { addDaily, catChips, favRow, linkText, parseAmountField, wireMathInput } from '../ui/forms.js';
+import { editIcon, limitBox } from './home.js';
+
+export const DailyUI = {
+  selDay: null,
+  calCat: '',
+  qaCat: null,
+  qaRc: [],
+};
+
+export function vDaily() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const lang = getLang();
+  const now = getToday();
+  const todayStr = getTodayStr(now);
+  const [y, mo] = kp(cur);
+  const n = dim(y, mo);
+  const D = dailyMap(S, cur, Store.memo);
+  const st = dailyStatus(S, cur, now, Store.memo);
+
+  if (!DailyUI.selDay || DailyUI.selDay.slice(0, 7) !== cur) {
+    DailyUI.selDay = todayStr.slice(0, 7) === cur ? todayStr : ds(Date.UTC(y, mo, 1));
+  }
+  if (!DailyUI.qaCat || !S.settings.dcats.some((x) => x.id === DailyUI.qaCat)) {
+    DailyUI.qaCat = dcOf(S, S.settings.lastCat).id;
+  }
+
+  const off = (new Date(Date.UTC(y, mo, 1)).getUTCDay() - wk0() + 7) % 7;
+  const val = (d) => { const b = D.byDay[d]; return b ? (DailyUI.calCat ? (b.cats[DailyUI.calCat] || 0) : b.sum) : 0; };
+  const mx = Math.max(1, ...Object.keys(D.byDay).map(val));
+  const heat = S.settings.calHeat;
+
+  let cells = wdShort().map((w) => `<div class="dh" aria-hidden="true">${w}</div>`).join('') + '<div class="dcell blank"></div>'.repeat(off);
+  for (let d = 1; d <= n; d++) {
+    const key = ds(Date.UTC(y, mo, d));
+    const b = D.byDay[key];
+    const v = val(key);
+    const stamps = b
+      ? Object.entries(b.cats).sort((a, c) => c[1] - a[1]).filter(([id]) => !DailyUI.calCat || id === DailyUI.calCat).slice(0, 3).map(([id]) => `<span>${esc(dcOf(S, id).emoji)}</span>`).join('')
+      : '';
+    const cls = ['dcell', key === todayStr ? 'today' : '', key === DailyUI.selDay ? 'sel' : '', v ? 'has' : '', DailyUI.calCat && b && !v ? 'dimd' : '', key > todayStr ? 'future' : ''].filter(Boolean).join(' ');
+    const lab = `${fDate(Date.UTC(y, mo, d))}: ${b ? `${fm(b.sum)}, ${b.n} ${plural(b.n, 'expense', 'expenses', 'gasto', 'gastos')}` : L('nothing spent', 'sin gastos')}`;
+    cells += `<button class="${cls}" data-act="day" data-id="${key}" aria-label="${esc(lab)}" aria-pressed="${key === DailyUI.selDay}"${heat && v ? ` style="--hp:${Math.round(10 + (v / mx) * 50)}%"` : ''}><span class="dd">${d}</span><span class="stamps" aria-hidden="true">${stamps}</span><span class="damt">${v ? `<span class="full">${fm(v)}</span><span class="short">${fm0(v)}</span>` : ''}</span></button>`;
+  }
+
+  const elapsed = st.isNow ? now.getDate() : cur < todayStr.slice(0, 7) ? n : 0;
+  const avg = elapsed ? r2(D.total / elapsed) : 0;
+  const big = Object.entries(D.byDay).sort((a, b) => b[1].sum - a[1].sum)[0];
+  const pct = st.plan > 0 ? Math.min(100, (st.spent / st.plan) * 100) : 0;
+
+  const budgetFig = st.lines.length
+    ? `<div class="fig"><b class="${st.left < 0 ? 'bad' : ''}">${fm(Math.abs(st.left))}</b><span>${st.left < 0 ? L('over the daily budget', 'por encima del presupuesto') : L(`left of ${fm(st.plan)}`, `disponible de ${fm(st.plan)}`)}</span><div class="mini"><i style="width:${pct}%;${st.left < 0 ? 'background:var(--bad)' : ''}"></i></div></div>`
+    : `<div class="fig"><b>—</b><span>${L('No daily budget yet', 'Sin presupuesto diario')} · <button class="link" data-act="settings-daily" style="color:var(--acc)">${L('Set one', 'Fijar')}</button></span></div>`;
+  const paceFig = st.perDay
+    ? `<div class="fig"><b>${fm(st.perDay)}</b><span>${L(`a day for the next ${st.daysLeft} day${st.daysLeft > 1 ? 's' : ''}`, `al día durante ${st.daysLeft} día${st.daysLeft > 1 ? 's' : ''} más`)}</span></div>`
+    : `<div class="fig"><b>${fm(avg)}</b><span>${L('Average per day', 'Promedio por día')}</span></div>`;
+
+  const sd = D.byDay[DailyUI.selDay];
+  const items = sd ? [...sd.items] : [];
+  const dayList = items.length
+    ? `<ul class="dentries">${items.map((x) => {
+      const dc = dcOf(S, x.cat);
+      return `<li><span class="dbadge" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><div><b>${esc(x.note || dcName(dc, lang))}</b><span class="mute">${esc(dcName(dc, lang))}${linkSid(S, cur, x.cat) ? '' : ` · ${L('no budget line', 'sin partida')}`}${x.rc && x.rc.length ? ` <button class="rcchip" data-act="rcv" data-id="${esc(x.id)}" aria-label="${L('View', 'Ver')} ${rcN(x.rc.length)}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>` : ''}</span></div><span class="num">${fm(x.amt)}</span><button class="iconb star" data-act="mkfav" data-id="${esc(x.id)}" aria-label="${L('Save as favorite', 'Guardar como favorito')}" title="${L('Save as favorite', 'Guardar como favorito')}">☆</button><button class="iconb" data-act="dedit" data-id="${esc(x.id)}" aria-label="${L('Edit', 'Editar')}">${editIcon}</button><button class="iconb" data-act="ddel" data-id="${esc(x.id)}" aria-label="${L('Delete', 'Eliminar')}">×</button></li>`;
+    }).join('')}</ul>`
+    : `<p class="mute dempty">${DailyUI.selDay > todayStr ? L('Nothing planned for this day.', 'Nada previsto para este día.') : L('No spending this day. A good day!', 'Sin gastos este día. ¡Buen día!')}</p>`;
+
+  const panel = `<aside class="daypanel" id="daypanel" aria-live="polite">
+    <div class="dphead"><div><p class="kicker">${DailyUI.selDay === todayStr ? L('Today', 'Hoy') : cap(dfmt(pd(DailyUI.selDay), { weekday: 'long' }))}</p><h3>${cap(dfmt(pd(DailyUI.selDay), { month: 'long', day: 'numeric' }))}</h3></div><div class="dptot">${fm(sd ? sd.sum : 0)}</div></div>
+    ${dayList}
+    ${favRow('data-pfav')}
+    <form id="qa" class="qa" novalidate>
+      <label class="bigamt math-wrap">
+        <span>${L('Add to this day', 'Añadir a este día')} <span class="hint">${L('e.g. 14.50 or 36/2', 'p. ej. 14.50 o 36/2')}</span></span>
+        <input name="amt" type="text" inputmode="decimal" placeholder="0.00" aria-label="${L('Amount', 'Monto')}">
+        <span id="qamath" class="math-prev" hidden></span>
+      </label>
+      ${catChips(DailyUI.qaCat, 'qcat')}
+      <div class="qarow">
+        <input name="note" maxlength="60" placeholder="${L('Note (optional)', 'Nota (opcional)')}" aria-label="${L('Note', 'Nota')}">
+        <label class="btn icon rcq${DailyUI.qaRc.length ? ' on' : ''}" title="${L('Add a receipt photo', 'Añadir foto del recibo')}"><input type="file" accept="image/*,application/pdf" data-qarc hidden><span aria-hidden="true">📷</span><span class="vh">${L('Add a receipt photo', 'Añadir foto del recibo')}</span></label>
+        <button class="btn primary">${L('Add', 'Añadir')}</button>
+      </div>
+      ${DailyUI.qaRc.length ? `<div class="qarc">${DailyUI.qaRc.map((id, i) => `<span class="rcwrap">${rcThumb(id, 'tabindex="-1"', L('Receipt', 'Recibo'))}<button type="button" class="rcx" data-act="qarc-x" data-id="${i}" aria-label="${L('Remove receipt', 'Quitar recibo')}">×</button></span>`).join('')}<span class="mute">${L('Attached to the next expense you add', 'Se adjunta al próximo gasto que añadas')}</span></div>` : ''}
+      <p class="mute linkhint"><span id="qalh">${esc(linkText(cur, DailyUI.qaCat))}</span> · <button type="button" class="link" data-act="settings-daily" style="color:var(--acc)">${L('Link', 'Vincular')}</button></p>
+      <p class="bad" id="qaerr" hidden></p>
+    </form>
+  </aside>`;
+
+  const P = dailyMap(S, addM(cur, -1), Store.memo);
+  const cats = Object.entries(D.byCat).sort((a, b) => b[1].sum - a[1].sum);
+  for (const dc of S.settings.dcats) if (+dc.limit > 0 && !D.byCat[dc.id]) cats.push([dc.id, { sum: 0, n: 0 }]);
+  const cmx = Math.max(1, ...cats.map((c) => c[1].sum));
+  const stack = cats.map(([id, v]) => { const dc = dcOf(S, id); return `<i style="flex:${v.sum} 1 0;background:${esc(dc.color)}" title="${esc(dcName(dc, lang))}: ${fm(v.sum)}"></i>`; }).join('');
+  const crow = cats.map(([id, v]) => {
+    const dc = dcOf(S, id);
+    const pv = P.byCat[id]?.sum || 0;
+    const ch = pv ? Math.round(((v.sum - pv) / pv) * 100) : null;
+    const lk = linkSid(S, cur, id);
+    const ls = limitState(S, cur, id, Store.memo);
+    return `<button class="crow" data-act="dfilter" data-id="${esc(id)}" aria-pressed="${DailyUI.calCat === id}"><span class="cname"><span class="dbadge sm" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span>${esc(dcName(dc, lang))}</span><span class="track${ls ? ' lt' : ''}">${ls ? `<i style="width:${Math.min(100, ls.pct)}%;background:${ls.lvl === 'over' ? 'var(--bad)' : ls.lvl === 'warn' ? 'var(--warn)' : esc(dc.color)}"></i>` : `<i style="width:${(v.sum / cmx) * 100}%;background:${esc(dc.color)}"></i>`}</span><span class="cval"><b>${fm(v.sum)}${ls ? ` <span class="mute lof">/ ${fm(ls.lim)}</span>` : ''}</b><small>${ls ? `<span class="${ls.lvl === 'over' ? 'bad' : ls.lvl === 'warn' ? 'warn' : ''}">${ls.lvl === 'over' ? '⛔ ' : ls.lvl === 'warn' ? '⚠ ' : ''}${Math.round(ls.pct)}% ${L('of limit', 'del límite')}</span> · ` : ''}${D.total ? Math.round((v.sum / D.total) * 100) : 0}% · ${v.n}×${ch != null ? ` · <span class="${ch > 0 ? 'up' : 'down'}">${ch > 0 ? '▲' : '▼'} ${Math.abs(ch)}%</span>` : ''}</small></span><span class="clink">${lk ? '→ ' + esc(lineName(S, cur, lk)) : `<span class="warn">${L('no budget line', 'sin partida')}</span>`}</span></button>`;
+  }).join('');
+
+  const linesBox = st.lines.length
+    ? `<div class="dlines">${st.lines.map((e) => { const p = planned(S, e, cur, Store.memo); const a = actv(S, e, cur, Store.memo) || 0; const o = a > p + 0.004; return `<div class="brow"><span>${esc(e.name)}</span><div class="track"><i style="width:${p ? Math.min(100, (a / p) * 100) : 0}%;background:${o ? 'var(--bad)' : catColor(S, e.cat)}"></i></div><small>${fm(a)} ${L('of', 'de')} ${fm(p)}${o ? ` · <span class="bad">${L('over', 'de más')}</span>` : ''}</small></div>`; }).join('')}</div>`
+    : '';
+
+  const filtered = DailyUI.calCat
+    ? (() => {
+      const list = (getMonth(S, cur).daily || []).filter((x) => x.cat === DailyUI.calCat).sort((a, b) => b.date.localeCompare(a.date));
+      const dc = dcOf(S, DailyUI.calCat);
+      return `<div class="ftitle"><h3><span aria-hidden="true">${esc(dc.emoji)}</span> ${esc(dcName(dc, lang))} · ${kLabel(cur)}</h3><button class="link" data-act="dfilter" data-id="" style="color:var(--acc)">${L('Show all', 'Ver todo')}</button></div><ul class="dated">${list.map((x) => `<li><span class="mute">${sDate(pd(x.date))}</span><span>${esc(x.note || dcName(dc, lang))}</span><span class="num">${fm(x.amt)}</span></li>`).join('')}</ul>`;
+    })()
+    : '';
+
+  return `<div class="secthead"><h2>${L('Daily spending', 'Gastos diarios')} · ${kLabel(cur)}</h2><div class="row"><button class="fchip" data-act="heat" aria-pressed="${heat}">${L('Heatmap', 'Mapa de calor')}</button><button class="btn primary" data-act="quick-add">${L('+ Add expense', '+ Añadir gasto')}</button></div></div>
+    <div class="figs dstats rise"><div class="fig"><b>${fm(D.total)}</b><span>${L(`spent · ${D.n} entr${D.n === 1 ? 'y' : 'ies'}`, `gastado · ${D.n} gasto${D.n === 1 ? '' : 's'}`)}</span></div>${budgetFig}${paceFig}<div class="fig"><b>${big ? fm(big[1].sum) : '—'}</b><span>${big ? L('Biggest day', 'Día de más gasto') + ' · ' + sDate(pd(big[0])) : L('Biggest day', 'Día de más gasto')}</span></div></div>
+    ${D.loose > 0.004 ? `<p class="xnote">${L(`${fm(D.loose)} this month isn’t counted toward any budget line, so it isn’t in your planned vs. spent numbers.`, `${fm(D.loose)} de este mes no cuentan para ninguna partida, así que no aparecen en previsto vs. gastado.`)} <button class="link" data-act="settings-daily" style="color:var(--acc)">${L('Choose where daily expenses count', 'Elegir dónde cuentan los gastos diarios')}</button></p>` : ''}
+    ${limitBox(cur)}
+    <div class="dlay"><div><div class="dcal${DailyUI.calCat ? ' filtering' : ''}">${cells}</div>${DailyUI.calCat ? `<p class="mute" style="font-size:13px;margin:8px 0 0">${L('Showing only', 'Mostrando solo')} ${esc(dcName(dcOf(S, DailyUI.calCat), lang))}. <button class="link" data-act="dfilter" data-id="" style="color:var(--acc)">${L('Show all', 'Ver todo')}</button></p>` : ''}</div>${panel}</div>
+    <section class="sect"><div class="secthead"><h2>${L('Where the money goes', 'A dónde va el dinero')}</h2><div class="row"><button class="btn small" data-act="settings-daily">${L('Limits & favorites', 'Límites y favoritos')}</button><span class="mute">${P.total ? `vs. ${kShort(addM(cur, -1))}: ${fm(P.total)}` : ''}</span></div></div>
+      ${cats.length ? `<div class="cstack" role="img" aria-label="${L('Share of daily spending by category', 'Reparto del gasto diario por categoría')}">${stack}</div><div class="crows">${crow}</div><p class="mute" style="font-size:13px">${L('Tap a category to see only its days and entries. ▲▼ compares with last month.', 'Toca una categoría para ver solo sus días y gastos. ▲▼ compara con el mes pasado.')}</p>` : `<p class="emptyline">${L('Nothing logged this month yet. Pick a day and add what you spent.', 'Aún no hay nada este mes. Elige un día y añade lo que gastaste.')}</p>`}
+      ${filtered}
+      ${linesBox ? `<h3 class="cdh">${L('Budget lines your daily spending counts toward', 'Partidas a las que cuentan tus gastos diarios')}</h3>${linesBox}` : ''}
+    </section>
+    ${rcGallery(cur)}`;
+}
+
+export function wireDaily() {
+  const f = document.getElementById('qa');
+  if (!f) return;
+  wireMathInput(f.amt, document.getElementById('qamath'));
+  f.onsubmit = (ev) => {
+    ev.preventDefault();
+    const amt = parseAmountField(f.amt.value);
+    if (!(amt > 0)) {
+      const e = document.getElementById('qaerr');
+      e.textContent = L('Enter a valid amount (e.g. 12.50 or 36/2).', 'Escribe un monto válido (p. ej. 12.50 o 36/2).');
+      e.hidden = false;
+      f.amt.focus();
+      return;
+    }
+    const rc = [...DailyUI.qaRc];
+    DailyUI.qaRc = [];
+    addDaily(DailyUI.selDay, amt, DailyUI.qaCat, f.note.value.trim(), rc);
+    const nfEl = document.querySelector('#qa [name=amt]');
+    if (nfEl && matchMedia('(hover:hover)').matches) nfEl.focus();
+  };
+}

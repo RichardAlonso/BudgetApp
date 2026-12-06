@@ -1,0 +1,291 @@
+/* Backup JSON export/import, CSV import/export modals, and printable one-page summary */
+import { DEF_CATS } from './constants.js';
+import { fromCSV, toCSV } from './csv.js';
+import {
+  addM, dfmt, esc, fm, getLang, getTodayStr, kLabel, kp, L, lDate, mName, r2, rcN, sDate, setLocale, tc,
+} from './i18n.js';
+import {
+  dailyMap, dcName, dcOf, debtStart, getMonth, hasAny, monthlyAvg, payoff, pcName, planned, totals,
+} from './math.js';
+import { putReceipts, rcGet, rcIdsIn } from './receipts.js';
+import { normalizeState, Store } from './storage.js';
+import { closeModal, openModal } from './ui/modal.js';
+
+export function download(name, data, type) {
+  const blob = data instanceof Blob ? data : new Blob([data], { type });
+  const u = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = u;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 4000);
+  return Promise.resolve(true);
+}
+
+function lastT(d) {
+  let t = +(d && d._t) || 0;
+  for (const k in (d && d.months) || {}) t = Math.max(t, +d.months[k]._t || 0);
+  return t;
+}
+
+async function buildPayload(withRc = true) {
+  const S = Store.S;
+  const data = JSON.parse(JSON.stringify(S));
+  delete data.tomb;
+  const out = { app: 'monthly-budget-planner', v: 2, t: lastT(S) || Date.now(), savedAt: Date.now(), data, receipts: {} };
+  if (withRc) {
+    for (const id of rcIdsIn(S)) {
+      const r = await rcGet(id);
+      if (r) out.receipts[id] = { type: r.type, data: r.data, at: r.at };
+    }
+  }
+  return out;
+}
+
+export async function saveBackup() {
+  try {
+    const p = await buildPayload(true);
+    const name = `${L('budget-backup', 'copia-presupuesto')}-${getTodayStr()}.json`;
+    await download(name, new Blob([JSON.stringify(p)], { type: 'application/json' }), 'application/json');
+    Store.toast(L(`Saved ${name}`, `Guardado ${name}`));
+  } catch {
+    Store.toast(L('The download was cancelled or blocked.', 'La descarga se canceló o bloqueó.'));
+  }
+}
+
+function readPayload(text) {
+  let p = null;
+  const t = text.trim();
+  if (t.startsWith('{')) {
+    try { p = JSON.parse(t); } catch {}
+  } else {
+    const el = new DOMParser().parseFromString(t, 'text/html').getElementById('budget-data');
+    if (el) try { p = JSON.parse(el.textContent); } catch {}
+  }
+  if (!p || p.app !== 'monthly-budget-planner' || !p.data || typeof p.data !== 'object') {
+    throw new Error(L('That file isn’t a backup from this planner.', 'Ese archivo no es una copia de este planificador.'));
+  }
+  return p;
+}
+
+export function openBackup() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.json,.html,application/json,text/html';
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    let p;
+    try { p = readPayload(await f.text()); } catch (e) { Store.toast(e.message); return; }
+    const months = Object.keys(p.data.months || {}).filter((k) => hasAny(p.data.months[k]));
+    const nr = Object.keys(p.receipts || {}).length;
+    openModal(
+      `<h2 id="dlgTitle">📂 ${L('Open this backup?', '¿Abrir esta copia?')}</h2>
+       <p>${L(
+         `Saved ${lDate(p.savedAt || p.t)}: ${months.length} month${months.length === 1 ? '' : 's'} with data${nr ? `, ${rcN(nr)}` : ''}.`,
+         `Guardada el ${lDate(p.savedAt || p.t)}: ${months.length} mes${months.length === 1 ? '' : 'es'} con datos${nr ? `, ${rcN(nr)}` : ''}.`
+       )}</p>
+       <p class="mute">${L('It replaces the budget that’s here now. You can undo right after.', 'Reemplaza el presupuesto que hay ahora. Puedes deshacerlo justo después.')}</p>
+       <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary" id="bkgo">${L('Replace with backup', 'Reemplazar con la copia')}</button></div>`,
+      (d) => {
+        d.querySelector('#bkgo').onclick = async () => {
+          await putReceipts(p.receipts);
+          Store.checkpoint();
+          const tomb = Store.S.tomb;
+          Store.S = normalizeState(JSON.parse(JSON.stringify(p.data)));
+          if (tomb) Store.S.tomb = tomb;
+          setLocale(Store.S.settings);
+          closeModal();
+          Store.commit();
+          Store.toast(L('Backup opened.', 'Copia abierta.'), true);
+        };
+      }
+    );
+  };
+  inp.click();
+}
+
+export function exportModal() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const all = Object.keys(S.months).filter((k) => hasAny(S.months[k])).sort();
+  openModal(
+    `<h2 id="dlgTitle">${L('Export to CSV', 'Exportar a CSV')}</h2>
+     <div class="choices">
+       <label><input type="radio" name="scope" value="month" checked> ${L(`${kLabel(cur)} only`, `Solo ${kLabel(cur)}`)}</label>
+       <label><input type="radio" name="scope" value="all"> ${L('All months', 'Todos los meses')} (${all.length})</label>
+     </div>
+     <p class="mute" style="margin:0">${L('Opens in Excel, Google Sheets or Numbers. Keep it as a backup and import it here any time.', 'Se abre en Excel, Google Sheets o Numbers. Guárdalo como copia y vuelve a importarlo cuando quieras.')}</p>
+     <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Close', 'Cerrar')}</button><button class="btn primary" id="xdl">${L('Download CSV', 'Descargar CSV')}</button></div>
+     <details><summary>${L('Download didn’t start? Copy the CSV instead', '¿No empezó la descarga? Copia el CSV')}</summary><textarea readonly id="xtxt" aria-label="CSV"></textarea><div class="actions"><button class="btn" id="xcp">${L('Copy CSV', 'Copiar CSV')}</button></div></details>`,
+    (d) => {
+      const csv = () => {
+        const sc = d.querySelector('input[name=scope]:checked').value;
+        return { text: toCSV(S, sc === 'all' ? all : [cur]), name: sc === 'all' ? 'budget-all-months.csv' : `budget-${cur}.csv` };
+      };
+      const fill = () => { d.querySelector('#xtxt').value = csv().text; };
+      fill();
+      d.querySelectorAll('input[name=scope]').forEach((r) => (r.onchange = fill));
+      d.querySelector('#xdl').onclick = async () => {
+        const c = csv();
+        try {
+          await download(c.name, '\uFEFF' + c.text, 'text/csv;charset=utf-8');
+          Store.toast(L(`Saved ${c.name}`, `Guardado ${c.name}`));
+        } catch {
+          d.querySelector('details').open = true;
+          Store.toast(L('The download was cancelled or blocked. You can copy the CSV below.', 'La descarga se canceló o bloqueó. Puedes copiar el CSV abajo.'));
+        }
+      };
+      d.querySelector('#xcp').onclick = async () => {
+        const t = d.querySelector('#xtxt');
+        try {
+          await navigator.clipboard.writeText(t.value);
+          Store.toast(L('CSV copied. Paste it into a file ending in .csv', 'CSV copiado. Pégalo en un archivo terminado en .csv'));
+        } catch {
+          t.select();
+          Store.toast(L('Press Ctrl+C or ⌘C to copy', 'Pulsa Ctrl+C o ⌘C para copiar'));
+        }
+      };
+    }
+  );
+}
+
+export function importModal() {
+  openModal(
+    `<h2 id="dlgTitle">${L('Import a CSV', 'Importar un CSV')}</h2>
+     <p class="mute" style="margin:0 0 12px">${L('Use a file exported from this planner (comma or semicolon separated, US or European dates). Nothing changes until you choose how to bring it in.', 'Usa un archivo exportado desde este planificador (separado por comas o punto y coma, fechas de EE. UU. o Europa). No cambia nada hasta que elijas cómo importarlo.')}</p>
+     <label style="display:grid;gap:6px;font-weight:600;font-size:14px">${L('Choose file', 'Elegir archivo')}<input type="file" id="ifile" accept=".csv,text/csv"></label>
+     <details><summary>${L('Or paste CSV text', 'O pega el texto CSV')}</summary><textarea id="itxt" aria-label="CSV"></textarea></details>
+     <p id="ierr" class="bad" hidden></p>
+     <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary" id="inext">${L('Continue', 'Continuar')}</button></div>`,
+    (d) => {
+      const err = (t) => { const e = d.querySelector('#ierr'); e.textContent = t; e.hidden = false; };
+      d.querySelector('#inext').onclick = async () => {
+        let text = d.querySelector('#itxt').value;
+        const file = d.querySelector('#ifile').files[0];
+        if (file) {
+          try { text = await file.text(); } catch { return err(L('Couldn’t read that file.', 'No se pudo leer ese archivo.')); }
+        }
+        if (!text.trim()) return err(L('Choose a file or paste CSV text first.', 'Primero elige un archivo o pega el texto CSV.'));
+        let data;
+        try { data = fromCSV(text, { lang: getLang() }); } catch (e) { return err(e.message); }
+        importChoice(data);
+      };
+    }
+  );
+}
+
+function importChoice(data) {
+  const S = Store.S;
+  const ks = Object.keys(data.months).sort();
+  const clash = ks.filter((k) => hasAny(S.months[k]));
+  openModal(
+    `<h2 id="dlgTitle">${L(`Bring in ${data.count} items?`, `¿Importar ${data.count} elementos?`)}</h2>
+     <p class="mute" style="margin:0">${ks.length === 1 ? L(`The file covers ${kLabel(ks[0])}.`, `El archivo cubre ${kLabel(ks[0])}.`) : L(`The file covers ${ks.length} months, ${kLabel(ks[0])} to ${kLabel(ks[ks.length - 1])}.`, `El archivo cubre ${ks.length} meses, de ${kLabel(ks[0])} a ${kLabel(ks[ks.length - 1])}.`)}${clash.length ? ' ' + L(`You already have plans for ${clash.length} of them.`, `Ya tienes datos en ${clash.length} de ellos.`) : ''}</p>
+     <div class="choices">
+       <label><input type="radio" name="mode" value="merge" checked><span><b>${L('Merge', 'Combinar')}</b><br><span class="mute">${L('Months in the file replace the same months here. Your other months stay.', 'Los meses del archivo reemplazan los mismos meses aquí. Tus otros meses se quedan.')}</span></span></label>
+       <label><input type="radio" name="mode" value="replace"><span><b>${L('Replace everything', 'Reemplazar todo')}</b><br><span class="mute">${L('Delete all current data and use only the file.', 'Borra todos los datos actuales y usa solo el archivo.')}</span></span></label>
+     </div>
+     <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary" id="igo">${L('Import', 'Importar')}</button></div>`,
+    (d) => {
+      d.querySelector('#igo').onclick = () => {
+        const mode = d.querySelector('input[name=mode]:checked').value;
+        Store.checkpoint();
+        if (mode === 'replace') { Store.S.months = {}; Store.S.settings.categories = [...DEF_CATS]; }
+        for (const k of ks) Store.S.months[k] = data.months[k];
+        for (const c of data.categories) if (!Store.S.settings.categories.includes(c)) Store.S.settings.categories.push(c);
+        for (const dc of data.dcats) {
+          const ex = Store.S.settings.dcats.find((x) => x.id === dc.id);
+          if (ex) Object.assign(ex, dc);
+          else Store.S.settings.dcats.push(dc);
+        }
+        for (const f of data.favs) {
+          if (!Store.S.settings.favs.some((v) => v.cat === f.cat && v.amt === f.amt && v.note === f.note)) Store.S.settings.favs.push(f);
+        }
+        if ('rollover' in data.settings) Store.S.settings.rollover = data.settings.rollover === 'true';
+        if (data.settings.daily_line) Store.S.settings.dailyLine = data.settings.daily_line;
+        Store.S.example = false;
+        Store.S = normalizeState(Store.S);
+        if (!ks.includes(Store.cur)) Store.cur = ks[ks.length - 1];
+        closeModal();
+        Store.commit();
+        Store.toast(L(`Imported ${data.count} items.`, `Se importaron ${data.count} elementos.`), true);
+      };
+    }
+  );
+}
+
+const PS_CSS = `.ps{font:12px/1.4 Inter,Arial,sans-serif;color:#111;background:#fff;max-width:760px;margin:0 auto}.ps h1{font:700 24px Georgia,serif;margin:0}.ps h2{font:700 15px Georgia,serif;margin:18px 0 6px}.ps .sub{color:#555;margin:2px 0 10px}.ps .k{display:flex;flex-wrap:wrap;gap:8px 28px;border-top:2px solid #111;border-bottom:1px solid #ccc;padding:8px 0}.ps .k b{display:block;font-size:17px}.ps table{width:100%;border-collapse:collapse}.ps th,.ps td{text-align:left;padding:4px 6px;border-bottom:1px solid #ddd;vertical-align:top}.ps th{border-bottom:1.5px solid #111;font-size:11px}.ps .n{text-align:right;white-space:nowrap}.ps .bad{color:#a3242f}`;
+
+const itName = (it) => (it.virtual ? `${it.e.name} ${L('for', 'para')} ${mName(kp(it.nk)[1])}` : it.e.name);
+
+export function summaryBody(k) {
+  const S = Store.S;
+  const lang = getLang();
+  const T = totals(S, k, Store.memo);
+  const m = T.m;
+  const pc = T.pcs.filter((p) => p.amount > 0).map((p) => {
+    const li = T.its.filter((it) => +m.alloc[it.key]?.[p.key] > 0).map((it) => `${esc(itName(it))} ${fm(m.alloc[it.key][p.key])}`).join('; ');
+    const l = r2(p.amount - T.used[p.key]);
+    return `<tr><td>${esc(pcName(p))}</td><td>${esc(p.inc.name)}</td><td class="n">${fm(p.amount)}</td><td>${li || '—'}</td><td class="n${l < 0 ? ' bad' : ''}">${fm(l)}</td></tr>`;
+  }).join('');
+  const ex = T.its.map((it) => {
+    const e = it.e;
+    const d = it.dates.filter((x) => x != null).map(sDate).join(', ');
+    return `<tr><td>${esc(itName(it))}</td><td>${esc(tc(e.cat))}</td><td>${d || '—'}</td><td class="n">${fm(it.covered ? planned(S, e, k, Store.memo) : it.plan)}</td><td class="n">${it.act != null ? fm(it.act) : '—'}</td><td>${it.virtual ? L('Set aside', 'Apartado') : it.covered ? L('From last month', 'Del mes anterior') : e.paid ? L('Paid', 'Pagado') : ''}</td></tr>`;
+  }).join('');
+  const debts = m.expenses.filter((e) => e.debtBal != null).map((e) => {
+    const B = debtStart(S, e, k, Store.memo);
+    const P = monthlyAvg(e);
+    const po = payoff(B, e.debtApr, P);
+    return `<tr><td>${esc(e.name)}</td><td class="n">${fm(B)}</td><td class="n">${+e.debtApr || 0}%</td><td class="n">${fm(P)}</td><td>${po ? kLabel(addM(k, Math.max(0, po.n - 1))) : L('Not at this payment', 'No con este pago')}</td></tr>`;
+  }).join('');
+  const D = dailyMap(S, k, Store.memo);
+  const dc = Object.entries(D.byCat).sort((a, b) => b[1].sum - a[1].sum).map(([id, v]) => {
+    const c = dcOf(S, id);
+    return `<tr><td>${esc(c.emoji)} ${esc(dcName(c, lang))}</td><td class="n">${v.n}</td><td class="n">${fm(v.sum)}</td></tr>`;
+  }).join('');
+
+  return `<div class="ps"><h1>${L('Budget for', 'Presupuesto de')} ${kLabel(k)}</h1><p class="sub">${L('Printed', 'Impreso el')} ${dfmt(Date.now(), { month: 'long', day: 'numeric', year: 'numeric' })}</p>
+  <div class="k"><div><b>${fm(T.income)}</b>${L('Income', 'Ingresos')}</div><div><b>${fm(T.plan)}</b>${L('Planned', 'Previsto')}</div><div><b>${fm(T.act + T.loose)}</b>${L('Spent so far', 'Gastado')}</div><div><b class="${T.left < 0 ? 'bad' : ''}">${fm(T.left)}</b>${T.left < 0 ? L('Over plan', 'Por encima del plan') : L('Left to assign', 'Por asignar')}</div></div>
+  <h2>${L('Paychecks', 'Cobros')}</h2><table><thead><tr><th>${L('Date', 'Fecha')}</th><th>${L('Source', 'Fuente')}</th><th class="n">${L('Amount', 'Monto')}</th><th>${L('Pays for', 'Paga')}</th><th class="n">${L('Left', 'Libre')}</th></tr></thead><tbody>${pc || `<tr><td colspan="5">${L('No paychecks', 'Sin cobros')}</td></tr>`}</tbody></table>
+  <h2>${L('Expenses', 'Gastos')}</h2><table><thead><tr><th>${L('Expense', 'Gasto')}</th><th>${L('Category', 'Categoría')}</th><th>${L('Due', 'Fecha')}</th><th class="n">${L('Planned', 'Previsto')}</th><th class="n">${L('Actual', 'Real')}</th><th>${L('Status', 'Estado')}</th></tr></thead><tbody>${ex || `<tr><td colspan="6">${L('No expenses', 'Sin gastos')}</td></tr>`}</tbody></table>
+  ${dc ? `<h2>${L('Daily spending', 'Gastos diarios')}</h2><table><thead><tr><th>${L('Category', 'Categoría')}</th><th class="n">${L('Entries', 'Gastos')}</th><th class="n">${L('Total', 'Total')}</th></tr></thead><tbody>${dc}</tbody></table>` : ''}
+  ${debts ? `<h2>${L('Debts', 'Deudas')}</h2><table><thead><tr><th>${L('Debt', 'Deuda')}</th><th class="n">${L('Balance', 'Saldo')}</th><th class="n">${L('APR', 'TAE')}</th><th class="n">${L('Per month', 'Al mes')}</th><th>${L('Paid off by', 'Pagada en')}</th></tr></thead><tbody>${debts}</tbody></table>` : ''}</div>`;
+}
+
+export function summaryModal() {
+  const cur = Store.cur;
+  if (!hasAny(getMonth(Store.S, cur))) {
+    Store.toast(L(`Nothing planned for ${kLabel(cur)} yet.`, `Aún no hay nada para ${kLabel(cur)}.`));
+    return;
+  }
+  const body = summaryBody(cur);
+  const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${L('Budget', 'Presupuesto')} ${kLabel(cur)}</title><style>body{margin:24px}${PS_CSS}</style></head><body>${body}</body></html>`;
+  openModal(
+    `<h2 id="dlgTitle">${L('One-page summary', 'Resumen de una página')}</h2>
+     <p class="mute" style="margin:0 0 12px">${L(`Paychecks, every expense with its due date and status, daily spending and your debts for ${kLabel(cur)}.`, `Cobros, cada gasto con su fecha y estado, gastos diarios y tus deudas de ${kLabel(cur)}.`)}</p>
+     <div class="psprev"><style>${PS_CSS}</style>${body}</div>
+     <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Close', 'Cerrar')}</button><button class="btn" id="psdl">${L('Download', 'Descargar')}</button><button class="btn primary" id="pspr">${L('Print', 'Imprimir')}</button></div>`,
+    (d) => {
+      d.querySelector('#pspr').onclick = () => {
+        const ps = document.getElementById('printSheet');
+        ps.innerHTML = `<style>${PS_CSS}</style>${body}`;
+        try { window.print(); } catch {}
+        setTimeout(() => Store.toast(L('If nothing opened, use Download, then print that file.', 'Si no se abrió nada, usa Descargar e imprime ese archivo.')), 800);
+      };
+      d.querySelector('#psdl').onclick = async () => {
+        const name = `budget-summary-${cur}.html`;
+        try {
+          await download(name, doc, 'text/html');
+          Store.toast(L(`Saved ${name}`, `Guardado ${name}`));
+        } catch {
+          Store.toast(L('The download was cancelled or blocked.', 'La descarga se canceló o bloqueó.'));
+        }
+      };
+    },
+    true
+  );
+}

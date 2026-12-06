@@ -1,0 +1,1033 @@
+/* Modals & forms: Income, Expense, Unified Purchase Log, Touch Paycheck Assign, Daily, Wrap-Up, Settings */
+import { CAT_COL, EXP_F, FONTS, GOALS, INC_F, PALETTES, SHAPES } from '../constants.js';
+import { exportModal, importModal, openBackup, saveBackup } from '../backup.js';
+import {
+  addM, catOpt, dim, ds, ensureFontLoaded, esc, fm, fqExp, fqInc, getLang, getToday,
+  getTodayStr, kLabel, kp, L, lDate, mName, numOrNull, opts, pd, r2, rcN, sDate, setLocale, tc, uid,
+} from '../i18n.js';
+import {
+  actv, asgOf, cashflow, catColor, cfStart, dailyMap, dcDef, dcName, dcOf, debtStart,
+  ensureMonth, evalAmountExpr, extraChecks, fund, fundStart, getMonth, goalProgress,
+  hasData, limitState, lineName, linkSid, nEntries, paychecks, pcName, planned, suggestCore, totals,
+} from '../math.js';
+import { findDaily, rcField, rcSave, rcThumb, rcViewer, wipeAllReceipts, wireRcField } from '../receipts.js';
+import { newDailyLine } from '../seed.js';
+import { Store } from '../storage.js';
+import { closeModal, confirmDialog, openModal } from './modal.js';
+
+export function applyLook() {
+  const st = Store.S.settings;
+  const r = document.documentElement;
+  if (st.theme === 'light' || st.theme === 'dark') r.dataset.theme = st.theme;
+  else r.removeAttribute('data-theme');
+  r.dataset.palette = st.palette;
+  r.dataset.font = st.font;
+  r.dataset.shape = st.shape;
+  if (st.privacy) r.dataset.privacy = 'blur';
+  else r.removeAttribute('data-privacy');
+  ensureFontLoaded(st.font);
+  const mc = document.querySelector('meta[name=theme-color]');
+  if (mc) {
+    const p = PALETTES[st.palette];
+    const dark = st.theme === 'dark' || (st.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+    mc.content = dark ? p[3] : p[2];
+  }
+}
+
+export function wireShow(d, sel, attr) {
+  const f = () => {
+    const v = sel.value;
+    d.querySelectorAll(`[${attr}]`).forEach((el) => (el.hidden = !el.getAttribute(attr).split(' ').includes(v)));
+  };
+  sel.addEventListener('change', f);
+  f();
+  return f;
+}
+
+/* Live inline arithmetic preview (e.g. "48.50 / 2" -> "= $24.25") */
+export function wireMathInput(inp, prevEl) {
+  if (!inp || !prevEl) return;
+  const update = () => {
+    const raw = inp.value.trim();
+    if (!raw) { prevEl.hidden = true; return; }
+    const res = evalAmountExpr(raw);
+    if (!res.isExpr) { prevEl.hidden = true; return; }
+    prevEl.hidden = false;
+    if (res.ok && res.value > 0) {
+      prevEl.className = 'math-prev';
+      prevEl.textContent = `= ${fm(res.value)}`;
+    } else {
+      prevEl.className = 'math-prev err';
+      prevEl.textContent = L('Check expression', 'Revisa la operación');
+    }
+  };
+  inp.addEventListener('input', update);
+  update();
+}
+
+export function parseAmountField(raw) {
+  const res = evalAmountExpr(raw);
+  return res.ok ? res.value : NaN;
+}
+
+export function limitMsg(x) {
+  return x.lvl === 'over'
+    ? L(`${x.dc.emoji} ${dcName(x.dc, getLang())}: ${fm(x.sp - x.lim)} over your ${fm(x.lim)} limit`, `${x.dc.emoji} ${dcName(x.dc, getLang())}: ${fm(x.sp - x.lim)} por encima de tu límite de ${fm(x.lim)}`)
+    : L(`${x.dc.emoji} ${dcName(x.dc, getLang())}: ${Math.round(x.pct)}% of your ${fm(x.lim)} limit`, `${x.dc.emoji} ${dcName(x.dc, getLang())}: ${Math.round(x.pct)}% de tu límite de ${fm(x.lim)}`);
+}
+
+export function linkText(k, catId) {
+  const sid = linkSid(Store.S, k, catId);
+  const n = sid && lineName(Store.S, k, sid);
+  return n ? L(`Counts toward “${n}”`, `Cuenta para “${n}”`) : L('Not counted toward a budget line', 'No cuenta para ninguna partida');
+}
+
+export function catChips(sel, name) {
+  const lang = getLang();
+  return `<div class="catpick" role="radiogroup" aria-label="${L('Category', 'Categoría')}">${Store.S.settings.dcats.map((dc) => `<button type="button" class="cp" role="radio" data-${name}="${esc(dc.id)}" aria-checked="${dc.id === sel}" style="--c:${esc(dc.color)}"><span class="cpe" aria-hidden="true">${esc(dc.emoji)}</span><span>${esc(dcName(dc, lang))}</span></button>`).join('')}</div>`;
+}
+
+export function favRow(attr) {
+  const f = Store.S.settings.favs;
+  const lang = getLang();
+  if (!f.length) {
+    return `<p class="mute favhint">☆ ${L('Tap the star on any expense to save it as a one-tap favorite.', 'Toca la estrella de cualquier gasto para guardarlo como favorito de un toque.')}</p>`;
+  }
+  return `<div class="favs"><span class="tlab">⭐ ${L('Favorites · tap to add', 'Favoritos · toca para añadir')}</span><div class="favrow">${f.map((x) => {
+    const dc = dcOf(Store.S, x.cat);
+    return `<button type="button" class="fav" ${attr}="${esc(x.id)}" style="--c:${esc(dc.color)}"><span aria-hidden="true">${esc(dc.emoji)}</span><span class="fn">${esc(x.note || dcName(dc, lang))}</span><b>${fm(x.amt)}</b></button>`;
+  }).join('')}</div></div>`;
+}
+
+export function addDaily(date, amt, cat, note, rc) {
+  const S = Store.S;
+  const k = date.slice(0, 7);
+  const before = limitState(S, k, cat, Store.memo);
+  const x = { id: uid(), date, amt: r2(amt), cat, note: note || '' };
+  if (rc && rc.length) x.rc = [...rc];
+  Store.checkpoint();
+  ensureMonth(S, k).daily.push(x);
+  S.settings.lastCat = cat;
+  Store.commit();
+  const dc = dcOf(S, cat);
+  const after = limitState(S, k, cat, Store.memo);
+  if (after && after.lvl !== 'ok' && (!before || before.lvl !== after.lvl)) {
+    Store.toast(`${fm(amt)} ${L('added', 'añadido')} · ${after.lvl === 'over' ? '⛔' : '⚠'} ${limitMsg(after)}`, true);
+  } else {
+    Store.toast(`${dc.emoji} ${fm(amt)} · ${dcName(dc, getLang())} · ${linkText(k, cat)}`, true);
+  }
+}
+
+export function delDaily(id) {
+  const f = findDaily(id);
+  if (!f) return;
+  Store.checkpoint();
+  Store.S.months[f.k].daily = Store.S.months[f.k].daily.filter((x) => x.id !== id);
+  Store.commit();
+  Store.toast(L('Expense removed.', 'Gasto eliminado.'), true);
+}
+
+export function makeFav(id) {
+  const f = findDaily(id);
+  if (!f) return;
+  const x = f.x;
+  const fv = Store.S.settings.favs;
+  const lang = getLang();
+  if (fv.some((v) => v.cat === x.cat && Math.abs(v.amt - x.amt) < 0.005 && (v.note || '') === (x.note || ''))) {
+    Store.toast(L('That one is already a favorite.', 'Ese ya es un favorito.'));
+    return;
+  }
+  if (fv.length >= 12) {
+    Store.toast(L('You can keep up to 12 favorites. Remove one in Settings first.', 'Puedes tener hasta 12 favoritos. Quita uno en Ajustes primero.'));
+    return;
+  }
+  Store.checkpoint();
+  fv.push({ id: uid(), cat: x.cat, amt: r2(x.amt), note: x.note || '' });
+  Store.commit();
+  Store.toast(L(`⭐ Saved “${x.note || dcName(dcOf(Store.S, x.cat), lang)}” as a favorite.`, `⭐ “${x.note || dcName(dcOf(Store.S, x.cat), lang)}” guardado como favorito.`), true);
+}
+
+export function useFav(fid, date) {
+  const f = Store.S.settings.favs.find((x) => x.id === fid);
+  if (f) addDaily(date, f.amt, f.cat, f.note);
+}
+
+export function carryOver(k = Store.cur, { autoSuggest = false } = {}) {
+  const prev = Store.prevWithData(k);
+  if (!prev) {
+    Store.toast(L('There is no earlier month to carry over from.', 'No hay un mes anterior desde el que copiar.'));
+    return 0;
+  }
+  Store.checkpoint();
+  const S = Store.S;
+  const m = ensureMonth(S, k);
+  const pm = S.months[prev];
+  const has = new Set([...m.incomes, ...m.expenses].map((i) => i.sid));
+  let n = 0;
+  for (const i of pm.incomes) {
+    if (i.recurring && i.freq !== 'one_time' && !has.has(i.sid)) {
+      m.incomes.push(JSON.parse(JSON.stringify(i)));
+      n++;
+    }
+  }
+  for (const e of pm.expenses) {
+    if ((e.recurring || e.freq === 'every_n_months') && e.freq !== 'one_time' && !has.has(e.sid)) {
+      const c = JSON.parse(JSON.stringify(e));
+      c.actual = null;
+      c.paid = false;
+      c.log = [];
+      delete c.rc;
+      m.expenses.push(c);
+      n++;
+      if (pm.alloc[e.sid]) m.alloc[e.sid] = { ...pm.alloc[e.sid] };
+      if (pm.alloc['next:' + e.sid] && !m.alloc['next:' + e.sid]) m.alloc['next:' + e.sid] = { ...pm.alloc['next:' + e.sid] };
+    }
+  }
+  const keys = new Set(paychecks(S, k, Store.memo).map((p) => p.key));
+  for (const sid in m.alloc) for (const key in m.alloc[sid]) if (!keys.has(key)) delete m.alloc[sid][key];
+  if (autoSuggest) suggestCore(S, k, Store.memo);
+  Store.commit();
+  Store.toast(
+    n
+      ? L(`Carried ${n} recurring item${n > 1 ? 's' : ''} from ${kLabel(prev)}.`, `Se copiaron ${n} elemento${n > 1 ? 's' : ''} recurrente${n > 1 ? 's' : ''} de ${kLabel(prev)}.`)
+      : L(`Everything recurring from ${kLabel(prev)} is already here.`, `Todo lo recurrente de ${kLabel(prev)} ya está aquí.`),
+    n > 0
+  );
+  return n;
+}
+
+function removeItem(list, sid, scope) {
+  const S = Store.S;
+  for (const x of [Store.cur, ...(scope === 'future' ? Store.laterMonths(Store.cur) : [])]) {
+    const m = S.months[x];
+    if (!m) continue;
+    m[list] = m[list].filter((i) => i.sid !== sid);
+    if (list === 'expenses') {
+      delete m.alloc[sid];
+      delete m.alloc['next:' + sid];
+      const pm = S.months[addM(x, -1)];
+      if (pm) delete pm.alloc['next:' + sid];
+    } else {
+      for (const a of Object.values(m.alloc)) for (const key of Object.keys(a)) if (key.startsWith(sid + '#')) delete a[key];
+      for (const key of Object.keys(m.over)) if (key.startsWith(sid + '#')) delete m.over[key];
+    }
+  }
+}
+
+export function askDelete(list, sid, name) {
+  const run = (scope) => {
+    Store.checkpoint();
+    removeItem(list, sid, scope);
+    closeModal();
+    Store.commit();
+    Store.toast(L(`Deleted “${name}”.`, `Se eliminó “${name}”.`), true);
+  };
+  if (Store.laterHas(sid, list)) {
+    openModal(
+      `<h2 id="dlgTitle">${L('Delete', '¿Eliminar')} “${esc(name)}”?</h2>
+       <p class="mute">${L('It’s also in later months you’ve already planned.', 'También está en meses posteriores que ya planificaste.')}</p>
+       <div class="actions"><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><span class="sp"></span><button class="btn" id="d1">${L('This month only', 'Solo este mes')}</button><button class="btn danger" id="d2">${L('This and later months', 'Este mes y los siguientes')}</button></div>`,
+      (d) => {
+        d.querySelector('#d1').onclick = () => run('this');
+        d.querySelector('#d2').onclick = () => run('future');
+      }
+    );
+  } else {
+    run('this');
+  }
+}
+
+/* ---------- Income modal ---------- */
+export function incomeModal(sid, preset) {
+  const S = Store.S;
+  const cur = Store.cur;
+  const m = getMonth(S, cur);
+  const ex = sid ? m.incomes.find((i) => i.sid === sid) : null;
+  if (sid && !ex) return;
+  const it = ex || { name: '', amount: '', freq: preset || 'biweekly', date: '', day1: 1, day2: 15, recurring: preset !== 'one_time', notes: '' };
+  const later = sid && Store.laterHas(sid, 'incomes');
+  const rp = L('A real payday (your first or any past one)', 'Un día de pago real (el primero o cualquiera anterior)');
+  const DL = { biweekly: rp, weekly: rp, one_time: L('Date received', 'Fecha en que lo recibiste') };
+
+  openModal(
+    `<form id="f" novalidate>
+      <h2 id="dlgTitle">${ex ? L('Edit income', 'Editar ingreso') : preset === 'one_time' ? L('Add a bonus or one-time income', 'Añadir un bono o ingreso único') : L('Add income', 'Añadir ingreso')}</h2>
+      <label>${L('Name', 'Nombre')}<input name="name" required maxlength="60" value="${esc(it.name)}" placeholder="${preset === 'one_time' ? L('e.g. Holiday bonus', 'p. ej. Aguinaldo') : L('e.g. Main job', 'p. ej. Trabajo principal')}"></label>
+      <div class="two">
+        <label>${L('How often', 'Frecuencia')}<select name="freq">${opts(fqInc(), it.freq)}</select></label>
+        <label>${L('Take-home per paycheck', 'Neto por pago')}<input name="amount" type="number" step="0.01" min="0" inputmode="decimal" required value="${esc(it.amount)}" placeholder="0.00"></label>
+      </div>
+      <label data-f="biweekly weekly one_time"><span id="dl"></span><input type="date" name="date" value="${esc(it.date)}"><span class="hint" data-f="biweekly weekly">${L('Paychecks repeat from this date. For every other Friday, pick any Friday you were paid.', 'Los pagos se repiten desde esta fecha. Si cobras un viernes sí y otro no, elige cualquier viernes en que cobraste.')}</span></label>
+      <label data-f="monthly">${L('Paid on day', 'Día de pago')}<input name="day1m" type="number" min="1" max="31" value="${esc(it.day1 || 1)}"></label>
+      <div class="two" data-f="twice_monthly">
+        <label>${L('First payday', 'Primer día de pago')}<input name="day1" type="number" min="1" max="31" value="${esc(it.day1 || 1)}"></label>
+        <label>${L('Second payday', 'Segundo día de pago')}<input name="day2" type="number" min="1" max="31" value="${esc(it.day2 || 15)}"></label>
+      </div>
+      <label class="check" data-f="biweekly weekly twice_monthly monthly"><input type="checkbox" name="recurring"${it.recurring ? ' checked' : ''}> ${L('Recurring: include it when I carry over to a new month', 'Recurrente: incluirlo al pasar a un mes nuevo')}</label>
+      <label>${L('Notes', 'Notas')} <span class="hint">${L('optional', 'opcional')}</span><input name="notes" maxlength="200" value="${esc(it.notes)}"></label>
+      ${later ? `<p class="note">${L('Changes apply to this month and the later months you’ve already planned.', 'Los cambios se aplican a este mes y a los meses siguientes que ya planificaste.')}</p>` : ''}
+      <p id="err" class="bad" hidden></p>
+      <div class="actions">${ex ? `<button type="button" class="btn danger" id="del">${L('Delete', 'Eliminar')}</button>` : ''}<span class="sp"></span><button type="button" class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary">${L('Save', 'Guardar')}</button></div>
+    </form>`,
+    (d) => {
+      const f = d.querySelector('#f');
+      const fr = f.freq;
+      const upd = wireShow(d, fr, 'data-f');
+      const lab = () => { d.querySelector('#dl').textContent = DL[fr.value] || ''; };
+      fr.addEventListener('change', lab);
+      lab();
+      upd();
+      if (ex) d.querySelector('#del').onclick = () => askDelete('incomes', ex.sid, ex.name);
+      f.onsubmit = (ev) => {
+        ev.preventDefault();
+        const v = (k) => f[k].value.trim();
+        const err = (t) => { const e = d.querySelector('#err'); e.textContent = t; e.hidden = false; };
+        const freq = fr.value;
+        if (!v('name')) return err(L('Give this income a name.', 'Ponle un nombre a este ingreso.'));
+        if (v('amount') === '' || !(+v('amount') >= 0)) return err(L('Enter the take-home amount.', 'Escribe el monto neto.'));
+        if ((freq === 'biweekly' || freq === 'weekly') && !pd(v('date'))) return err(L('Pick a real payday so the schedule can be worked out.', 'Elige un día de pago real para calcular el calendario.'));
+        const o = {
+          name: v('name'),
+          amount: r2(v('amount')),
+          freq,
+          date: v('date'),
+          day1: freq === 'monthly' ? Math.round(+v('day1m')) || 1 : Math.round(+v('day1')) || 1,
+          day2: Math.round(+v('day2')) || 15,
+          recurring: freq !== 'one_time' && f.recurring.checked,
+          notes: v('notes'),
+        };
+        if (freq === 'one_time' && !o.date) { const [y, mo] = kp(cur); o.date = ds(Date.UTC(y, mo, 1)); }
+        Store.checkpoint();
+        if (ex) { Object.assign(ex, o); Store.propagate('incomes', ex, INC_F); }
+        else { o.sid = uid(); ensureMonth(S, cur).incomes.push(o); }
+        closeModal();
+        Store.commit();
+        Store.toast(ex ? L('Income updated.', 'Ingreso actualizado.') : L('Income added.', 'Ingreso añadido.'), true);
+      };
+    }
+  );
+}
+
+/* ---------- Expense modal (with fixed goalAsOf tracking) ---------- */
+export function expenseModal(sid, cat) {
+  const S = Store.S;
+  const cur = Store.cur;
+  const m = getMonth(S, cur);
+  const ex = sid ? m.expenses.find((i) => i.sid === sid) : null;
+  if (sid && !ex) return;
+  const it = ex || { name: '', cat: cat || 'Fixed', amount: '', freq: 'monthly', date: '', day1: '', day2: '', term: 6, recurring: true, goalTarget: null, goalSaved: null, goalAsOf: null, notes: '' };
+  const later = sid && Store.laterHas(sid, 'expenses');
+  const pp = L('Amount per payment', 'Monto por pago');
+  const AL = { monthly: L('Amount', 'Monto'), twice_monthly: pp, biweekly: pp, weekly: pp, every_n_months: L('Total bill amount', 'Monto total de la factura'), one_time: L('Amount', 'Monto') };
+  const fp = L('First payment date (or any past one)', 'Fecha del primer pago (o cualquiera anterior)');
+  const DL = { biweekly: fp, weekly: fp, every_n_months: L('Next due date', 'Próxima fecha de pago'), one_time: L('Date (optional)', 'Fecha (opcional)') };
+  const catOpts = S.settings.categories.map((c) => catOpt(c, it.cat)).join('') + `<option value="__new">${L('+ New category…', '+ Nueva categoría…')}</option>`;
+  const isDaily = ex && S.settings.dailyLine === ex.sid;
+  const curGoalBeforeMonth = ex && ex.goalTarget > 0 ? r2(goalProgress(S, ex, addM(cur, -1), Store.memo)) : (it.goalSaved ?? '');
+
+  openModal(
+    `<form id="f" novalidate>
+      <h2 id="dlgTitle">${ex ? L('Edit expense', 'Editar gasto') : L('Add expense', 'Añadir gasto')}</h2>
+      <label>${L('Name', 'Nombre')}<input name="name" required maxlength="60" value="${esc(it.name)}" placeholder="${L('e.g. Rent', 'p. ej. Alquiler')}"></label>
+      <div class="two">
+        <label>${L('Category', 'Categoría')}<select name="cat">${catOpts}</select></label>
+        <label>${L('How often', 'Frecuencia')}<select name="freq">${opts(fqExp(), it.freq)}</select></label>
+      </div>
+      <label id="newcat" hidden>${L('New category name', 'Nombre de la nueva categoría')}<input name="newcat" maxlength="30"></label>
+      <div class="tagpick">
+        <span class="tlab">${L('Also counts as', 'También cuenta como')} <span class="hint">${L('optional · extra categories for filtering and reports', 'opcional · categorías extra para filtros e informes')}</span></span>
+        <div class="tchips" id="tchips"></div>
+        <div class="tadd"><input id="tnew" maxlength="30" placeholder="${L('Add another category', 'Añadir otra categoría')}" aria-label="${L('Add another category', 'Añadir otra categoría')}"><button type="button" class="btn small" id="tnewb">${L('Add', 'Añadir')}</button></div>
+      </div>
+      <div class="two">
+        <label><span id="al"></span><input name="amount" type="number" step="0.01" min="0" inputmode="decimal" required value="${esc(it.amount)}" placeholder="0.00"></label>
+        <label data-f="monthly">${L('Due day', 'Día de pago')} <span class="hint">${L('optional', 'opcional')}</span><input name="day1m" type="number" min="1" max="31" value="${esc(it.freq === 'monthly' ? (it.day1 ?? '') : '')}" placeholder="${L('e.g. 1', 'p. ej. 1')}"></label>
+        <label data-f="every_n_months">${L('Comes every … months', 'Llega cada … meses')}<input name="term" type="number" min="1" max="60" value="${esc(it.term || 6)}"></label>
+      </div>
+      <div class="two" data-f="twice_monthly">
+        <label>${L('First due day', 'Primer día de pago')}<input name="day1" type="number" min="1" max="31" value="${esc(it.freq === 'twice_monthly' ? it.day1 : '')}" placeholder="1"></label>
+        <label>${L('Second due day', 'Segundo día de pago')}<input name="day2" type="number" min="1" max="31" value="${esc(it.freq === 'twice_monthly' ? it.day2 : '')}" placeholder="15"></label>
+      </div>
+      <label data-f="biweekly weekly every_n_months one_time"><span id="dl"></span><input type="date" name="date" value="${esc(it.date)}"></label>
+      <label data-f="every_n_months">${L('Already saved in this fund', 'Ya ahorrado en este fondo')} <span class="hint">${L('optional · leave blank to assume you’ve saved on schedule', 'opcional · déjalo vacío si has ahorrado según lo previsto')}</span><input name="fundBal" type="number" step="0.01" min="0" inputmode="decimal" value="${ex && ex.fundBal != null ? fundStart(S, ex, cur, Store.memo) : ''}" placeholder="240.00"></label>
+      <p class="note" data-f="every_n_months" id="fundnote"></p>
+      <label class="check" data-f="monthly twice_monthly biweekly weekly"><input type="checkbox" name="recurring"${it.recurring ? ' checked' : ''}> ${L('Recurring: include it when I carry over to a new month', 'Recurrente: incluirlo al pasar a un mes nuevo')}</label>
+      <label class="check" data-f="monthly" style="align-items:flex-start"><input type="checkbox" name="ahead"${it.ahead ? ' checked' : ''}><span>${L('Pay this from last month’s paychecks', 'Pagarlo con los ingresos del mes anterior')}<br><span class="hint">${L('For bills due before your first paycheck, like rent on the 1st. The money is set aside from the month before.', 'Para pagos que vencen antes de tu primer cobro, como el alquiler el día 1. El dinero se aparta el mes anterior.')}</span></span></label>
+      <label class="check" style="align-items:flex-start"><input type="checkbox" name="isDaily"${isDaily ? ' checked' : ''}><span>📅 ${L('Daily expenses count toward this', 'Los gastos diarios cuentan para esto')}<br><span class="hint">${L('Everything you add in Daily lands here, unless a daily category points somewhere else.', 'Todo lo que añadas en Diario cae aquí, salvo que una categoría diaria apunte a otra partida.')}</span></span></label>
+      <div data-c="Debt" style="display:grid;gap:12px">
+        <label class="check"><input type="checkbox" name="hasDebt"${it.debtBal != null ? ' checked' : ''}> ${L('Track the balance and interest', 'Seguir el saldo y los intereses')}</label>
+        <div class="two" id="debtf">
+          <label>${L('Balance at start of', 'Saldo al inicio de')} ${esc(kLabel(cur))}<input name="debtBal" type="number" step="0.01" min="0" inputmode="decimal" value="${ex && ex.debtBal != null ? debtStart(S, ex, cur, Store.memo) : ''}" placeholder="0.00"></label>
+          <label>${L('Interest rate (APR %)', 'Tasa de interés (TAE %)')}<input name="debtApr" type="number" step="0.01" min="0" max="100" inputmode="decimal" value="${esc(it.debtApr ?? '')}" placeholder="6.9"></label>
+        </div>
+      </div>
+      <div data-c="Savings" style="display:grid;gap:12px">
+        <label class="check"><input type="checkbox" name="hasGoal"${it.goalTarget ? ' checked' : ''}> ${L('Set a savings goal', 'Fijar una meta de ahorro')}</label>
+        <div class="two" id="goalf">
+          <label>${L('Goal amount', 'Monto de la meta')}<input name="goalTarget" type="number" step="0.01" min="0" value="${esc(it.goalTarget ?? '')}"></label>
+          <label>${L('Saved before', 'Ahorrado antes de')} ${esc(kLabel(cur))}<input name="goalSaved" type="number" step="0.01" min="0" value="${esc(curGoalBeforeMonth)}" placeholder="0.00"></label>
+        </div>
+      </div>
+      <label>${L('Notes', 'Notas')} <span class="hint">${L('optional', 'opcional')}</span><input name="notes" maxlength="200" value="${esc(it.notes)}"></label>
+      ${rcField()}
+      ${later ? `<p class="note">${L('Changes apply to this month and the later months you’ve already planned.', 'Los cambios se aplican a este mes y a los meses siguientes que ya planificaste.')}</p>` : ''}
+      <p id="err" class="bad" hidden></p>
+      <div class="actions">${ex ? `<button type="button" class="btn danger" id="del">${L('Delete', 'Eliminar')}</button>` : ''}<span class="sp"></span><button type="button" class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary">${L('Save', 'Guardar')}</button></div>
+    </form>`,
+    (d) => {
+      const f = d.querySelector('#f');
+      const fr = f.freq;
+      const cs = f.cat;
+      const rcs = [...((ex && ex.rc) || [])];
+      wireRcField(d, rcs);
+      const upd = wireShow(d, fr, 'data-f');
+      const note = () => {
+        const a = +f.amount.value || 0;
+        const t = Math.max(1, Math.round(+f.term.value) || 1);
+        const fb = f.fundBal.value.trim();
+        const due = pd(f.date.value);
+        if (fb !== '' && due) {
+          const ff = fund({ amount: a, term: t, date: f.date.value }, cur);
+          const need = Math.max(0, a - (+fb || 0));
+          d.querySelector('#fundnote').textContent = need < 0.005
+            ? L('Fully funded. Nothing to set aside until it’s paid.', 'Totalmente cubierto. No hace falta apartar nada hasta pagarlo.')
+            : L(`Sets aside ${fm(need / (ff.left + 1))} a month for ${ff.left + 1} month${ff.left ? 's' : ''} to reach ${fm(a)} by ${lDate(ff.due)}.`, `Aparta ${fm(need / (ff.left + 1))} al mes durante ${ff.left + 1} mes${ff.left ? 'es' : ''} para llegar a ${fm(a)} el ${lDate(ff.due)}.`);
+        } else {
+          d.querySelector('#fundnote').textContent = L(`Sets aside ${fm(a / t)} each month so the full ${fm(a)} is ready by the due date.`, `Aparta ${fm(a / t)} cada mes para tener los ${fm(a)} listos en la fecha de pago.`);
+        }
+      };
+      const lab = () => {
+        d.querySelector('#al').textContent = AL[fr.value];
+        d.querySelector('#dl').textContent = DL[fr.value] || '';
+        note();
+      };
+      const tags = new Set(it.tags || []);
+      const drawTags = () => {
+        const main = cs.value;
+        const all = [...new Set([...S.settings.categories, ...tags])].filter((c) => c !== main);
+        d.querySelector('#tchips').innerHTML = all.map((c) => `<button type="button" class="tchip" data-tag="${esc(c)}" aria-pressed="${tags.has(c)}"><i class="dot" style="background:${catColor(S, c)}"></i>${esc(tc(c))}</button>`).join('');
+        d.querySelectorAll('[data-tag]').forEach((b) => (b.onclick = () => { const c = b.dataset.tag; tags.has(c) ? tags.delete(c) : tags.add(c); b.setAttribute('aria-pressed', tags.has(c)); }));
+      };
+      const addTag = () => { const v = d.querySelector('#tnew').value.trim(); if (v && v !== cs.value) { tags.add(v); drawTags(); } d.querySelector('#tnew').value = ''; };
+      d.querySelector('#tnewb').onclick = addTag;
+      d.querySelector('#tnew').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } };
+      cs.addEventListener('change', drawTags);
+      drawTags();
+      const catF = () => { d.querySelector('#newcat').hidden = cs.value !== '__new'; d.querySelectorAll('[data-c]').forEach((el) => (el.hidden = cs.value !== el.dataset.c)); };
+      const goalF = () => { d.querySelector('#goalf').hidden = !f.hasGoal.checked; d.querySelector('#debtf').hidden = !f.hasDebt.checked; };
+      fr.addEventListener('change', lab);
+      cs.addEventListener('change', catF);
+      f.hasGoal.addEventListener('change', goalF);
+      f.hasDebt.addEventListener('change', goalF);
+      f.amount.addEventListener('input', note);
+      f.term.addEventListener('input', note);
+      f.fundBal.addEventListener('input', note);
+      f.date.addEventListener('input', note);
+      lab(); catF(); goalF(); upd();
+      if (ex) d.querySelector('#del').onclick = () => askDelete('expenses', ex.sid, ex.name);
+
+      f.onsubmit = (ev) => {
+        ev.preventDefault();
+        const v = (k) => f[k].value.trim();
+        const err = (t) => { const e = d.querySelector('#err'); e.textContent = t; e.hidden = false; };
+        const freq = fr.value;
+        let c = cs.value;
+        if (!v('name')) return err(L('Give this expense a name.', 'Ponle un nombre a este gasto.'));
+        if (c === '__new') { c = v('newcat'); if (!c) return err(L('Name the new category.', 'Ponle nombre a la nueva categoría.')); }
+        if (v('amount') === '' || !(+v('amount') >= 0)) return err(L('Enter an amount.', 'Escribe un monto.'));
+        if ((freq === 'biweekly' || freq === 'weekly') && !pd(v('date'))) return err(L('Pick the first payment date so the schedule can be worked out.', 'Elige la fecha del primer pago para calcular el calendario.'));
+        if (freq === 'every_n_months' && !pd(v('date'))) return err(L('Pick the next due date.', 'Elige la próxima fecha de pago.'));
+        const goal = c === 'Savings' && f.hasGoal.checked && +v('goalTarget') > 0;
+        const o = {
+          name: v('name'),
+          cat: c,
+          amount: r2(v('amount')),
+          freq,
+          date: ['biweekly', 'weekly', 'every_n_months', 'one_time'].includes(freq) ? v('date') : '',
+          day1: freq === 'monthly' ? numOrNull(v('day1m')) : freq === 'twice_monthly' ? (Math.round(+v('day1')) || 1) : null,
+          day2: freq === 'twice_monthly' ? (Math.round(+v('day2')) || 15) : null,
+          term: freq === 'every_n_months' ? Math.max(1, Math.round(+v('term')) || 1) : null,
+          recurring: freq === 'every_n_months' ? true : freq === 'one_time' ? false : f.recurring.checked,
+          goalTarget: goal ? r2(v('goalTarget')) : null,
+          goalSaved: null,
+          goalAsOf: null,
+          notes: v('notes'),
+          tags: [...tags].filter((t) => t && t !== c),
+          ahead: freq === 'monthly' && f.ahead.checked,
+          debtBal: null, debtApr: null, debtAsOf: null, fundBal: null, fundAsOf: null,
+        };
+        if (goal) {
+          const ng = r2(v('goalSaved'));
+          if (ex && ex.goalTarget > 0 && Math.abs(ng - (+curGoalBeforeMonth || 0)) < 0.005) {
+            o.goalSaved = ex.goalSaved;
+            o.goalAsOf = ex.goalAsOf || null;
+          } else {
+            o.goalSaved = ng;
+            o.goalAsOf = cur;
+          }
+        }
+        if (freq === 'every_n_months' && v('fundBal') !== '') {
+          const nb = r2(v('fundBal'));
+          if (ex && ex.fundBal != null && Math.abs(nb - fundStart(S, ex, cur, Store.memo)) < 0.005) {
+            o.fundBal = ex.fundBal; o.fundAsOf = ex.fundAsOf;
+          } else { o.fundBal = nb; o.fundAsOf = cur; }
+        }
+        if (c === 'Debt' && f.hasDebt.checked) {
+          if (v('debtBal') === '' || !(+v('debtBal') >= 0)) return err(L('Enter the balance you owe, or untick “Track the balance”.', 'Escribe el saldo que debes, o desmarca “Seguir el saldo”.'));
+          const nb = r2(v('debtBal'));
+          o.debtApr = Math.max(0, +v('debtApr') || 0);
+          if (ex && ex.debtBal != null && Math.abs(nb - debtStart(S, ex, cur, Store.memo)) < 0.005) {
+            o.debtBal = ex.debtBal; o.debtAsOf = ex.debtAsOf;
+          } else { o.debtBal = nb; o.debtAsOf = cur; }
+        }
+        Store.checkpoint();
+        for (const x of [c, ...o.tags]) if (!S.settings.categories.includes(x)) S.settings.categories.push(x);
+        if (rcs.length) o.rc = [...rcs]; else if (ex) delete ex.rc;
+        let tgt;
+        if (ex) { Object.assign(ex, o); Store.propagate('expenses', ex, EXP_F); tgt = ex; }
+        else { o.sid = uid(); o.actual = null; o.paid = false; o.log = []; ensureMonth(S, cur).expenses.push(o); tgt = o; }
+        if (f.isDaily.checked) S.settings.dailyLine = tgt.sid;
+        else if (S.settings.dailyLine === tgt.sid) S.settings.dailyLine = null;
+        closeModal();
+        Store.commit();
+        Store.toast(ex ? L('Expense updated.', 'Gasto actualizado.') : L('Expense added.', 'Gasto añadido.'), true);
+      };
+    }
+  );
+}
+
+/* ---------- Unified Expense Spending Log (supports inline math + receipts + linked Daily entries) ---------- */
+export function logModal(sid) {
+  const S = Store.S;
+  const cur = Store.cur;
+  const lang = getLang();
+  const m = ensureMonth(S, cur);
+  const e = m.expenses.find((x) => x.sid === sid);
+  if (!e) return;
+  const now = getToday();
+  const [y, mo] = kp(cur);
+  const inMonth = now.getFullYear() === y && now.getMonth() === mo;
+  const defDate = ds(Date.UTC(y, mo, inMonth ? now.getDate() : 1));
+  let pendingRc = [];
+
+  openModal(
+    `<h2 id="dlgTitle">${L('Spending log', 'Registro de gastos')}: ${esc(e.name)}</h2>
+     <p class="mute" style="margin:0" id="lsum"></p>
+     <form id="lf" class="logadd" novalidate>
+       <label>${L('Date', 'Fecha')}<input type="date" name="date" value="${defDate}" min="${ds(Date.UTC(y, mo, 1))}" max="${ds(Date.UTC(y, mo, dim(y, mo)))}"></label>
+       <label class="math-wrap"><span>${L('Amount', 'Monto')}</span><input name="amt" type="text" inputmode="decimal" placeholder="0.00 or 25/2" required><span id="lmath" class="math-prev" hidden></span></label>
+       <label>${L('Where / note', 'Dónde / nota')}<input name="note" maxlength="60" placeholder="${L('e.g. Aldi', 'p. ej. Mercadona')}"></label>
+       <label class="btn icon rcq" id="lrcbtn" title="${L('Add receipt', 'Añadir recibo')}"><input type="file" accept="image/*,application/pdf" id="lrcinp" hidden><span aria-hidden="true">📷</span><span class="vh">${L('Add receipt', 'Añadir recibo')}</span></label>
+       <button class="btn primary">${L('Add', 'Añadir')}</button>
+     </form>
+     <div id="lrcprev" class="qarc" hidden></div>
+     <p id="lerr" class="bad" hidden></p>
+     <ul class="loglist" id="ll"></ul>
+     <div class="actions"><button class="btn ghost" data-tab="daily">📅 ${L('Open Daily', 'Abrir Diario')}</button><span class="sp"></span><button class="btn primary" data-close>${L('Done', 'Listo')}</button></div>`,
+    (d) => {
+      const f = d.querySelector('#lf');
+      wireMathInput(f.amt, d.querySelector('#lmath'));
+
+      const drawPendingRc = () => {
+        const box = d.querySelector('#lrcprev');
+        const btn = d.querySelector('#lrcbtn');
+        btn.classList.toggle('on', pendingRc.length > 0);
+        if (!pendingRc.length) { box.hidden = true; box.innerHTML = ''; return; }
+        box.hidden = false;
+        box.innerHTML = pendingRc.map((id, i) => `<span class="rcwrap">${rcThumb(id, 'tabindex="-1"', L('Receipt', 'Recibo'))}<button type="button" class="rcx" data-lrcx="${i}" aria-label="${L('Remove', 'Quitar')}">×</button></span>`).join('') + `<span class="mute">${L('Attached to next purchase', 'Adjunto a la próxima compra')}</span>`;
+        box.querySelectorAll('[data-lrcx]').forEach((b) => (b.onclick = () => { pendingRc.splice(+b.dataset.lrcx, 1); drawPendingRc(); }));
+      };
+
+      d.querySelector('#lrcinp').onchange = async (ev) => {
+        const file = ev.target.files && ev.target.files[0];
+        ev.target.value = '';
+        if (!file) return;
+        if (pendingRc.length >= 3) { Store.toast(L('Up to 3 receipts per purchase.', 'Hasta 3 recibos por compra.')); return; }
+        try { pendingRc.push(await rcSave(file)); drawPendingRc(); } catch (err) { Store.toast(err.message); }
+      };
+
+      const draw = () => {
+        Store.memo = {};
+        const p = planned(S, e, cur, Store.memo);
+        const sp = actv(S, e, cur, Store.memo) || 0;
+        const left = r2(p - sp);
+        d.querySelector('#lsum').innerHTML = `${L('Spent', 'Gastado')} <b>${fm(sp)}</b> ${L('of', 'de')} ${fm(p)} · ${left >= 0 ? `<span class="ok">${fm(left)} ${L('left', 'disponible')}</span>` : `<span class="bad">${fm(-left)} ${L('over', 'de más')}</span>`}${e.actual != null && !nEntries(S, e, cur, Store.memo) ? ` · ${L(`your typed actual of ${fm(e.actual)} will be replaced by the log`, `el real que escribiste (${fm(e.actual)}) se reemplazará por el registro`)}` : ''}`;
+        const dl = (m.daily || []).filter((x) => linkSid(S, cur, x.cat) === e.sid).map((x) => ({ ...x, daily: true }));
+        const Lg = [...(e.log || []), ...dl].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+        d.querySelector('#ll').innerHTML = Lg.length
+          ? Lg.map((x) => {
+            const dc = x.daily ? dcOf(S, x.cat) : null;
+            const rcChip = x.rc && x.rc.length
+              ? ` <button type="button" class="rcchip" data-lrcview="${esc(x.id)}" data-daily="${x.daily ? '1' : '0'}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>`
+              : '';
+            return `<li><span class="mute">${pd(x.date) ? sDate(pd(x.date)) : '—'}</span><span>${dc ? `<span aria-hidden="true">${esc(dc.emoji)}</span> ` : ''}${esc(x.note || (dc ? dcName(dc, lang) : L('Purchase', 'Compra')))}${dc ? ` <span class="badge">${L('daily', 'diario')}</span>` : ''}${rcChip}</span><span class="num">${fm(x.amt)}</span><button type="button" class="link" data-rm${x.daily ? 'd' : 'log'}="${esc(x.id)}" aria-label="${L('Remove', 'Quitar')}">×</button></li>`;
+          }).join('')
+          : `<li class="mute" style="display:block">${L('No purchases logged yet.', 'Aún no hay compras registradas.')}</li>`;
+
+        d.querySelectorAll('[data-lrcview]').forEach((b) => (b.onclick = () => {
+          if (b.dataset.daily === '1') rcViewer({ kind: 'd', id: b.dataset.lrcview }, 0);
+          else rcViewer({ kind: 'l', k: cur, sid: e.sid, id: b.dataset.lrcview }, 0);
+        }));
+        d.querySelectorAll('[data-rmlog]').forEach((b) => (b.onclick = () => {
+          Store.checkpoint(); e.log = e.log.filter((x) => x.id !== b.dataset.rmlog); Store.commit(); draw();
+        }));
+        d.querySelectorAll('[data-rmd]').forEach((b) => (b.onclick = () => {
+          Store.checkpoint(); m.daily = m.daily.filter((x) => x.id !== b.dataset.rmd); Store.commit(); draw();
+        }));
+      };
+      draw();
+
+      f.onsubmit = (ev) => {
+        ev.preventDefault();
+        const amt = parseAmountField(f.amt.value);
+        if (!(amt > 0)) {
+          const er = d.querySelector('#lerr');
+          er.textContent = L('Enter a valid amount (e.g. 14.50 or 29/2).', 'Escribe un monto válido (p. ej. 14.50 o 29/2).');
+          er.hidden = false;
+          return;
+        }
+        d.querySelector('#lerr').hidden = true;
+        Store.checkpoint();
+        e.log = e.log || [];
+        const entry = { id: uid(), date: f.date.value, amt: r2(amt), note: f.note.value.trim() };
+        if (pendingRc.length) { entry.rc = [...pendingRc]; pendingRc = []; drawPendingRc(); }
+        e.log.push(entry);
+        Store.commit();
+        f.amt.value = '';
+        f.note.value = '';
+        d.querySelector('#lmath').hidden = true;
+        f.amt.focus();
+        draw();
+      };
+    },
+    true
+  );
+}
+
+/* ---------- Touch-friendly Paycheck Assignment (one-tap quick-move pills + custom split) ---------- */
+export function assignModal(sid) {
+  const S = Store.S;
+  const cur = Store.cur;
+  const T = totals(S, cur, Store.memo);
+  const m = ensureMonth(S, cur);
+  const it = T.its.find((x) => x.key === sid);
+  if (!it) return;
+  const e = it.e;
+  if (it.covered) {
+    Store.toast(L(`“${e.name}” is set aside from ${kLabel(addM(cur, -1))}’s paychecks. Edit the bill to change that.`, `“${e.name}” se aparta de los ingresos de ${kLabel(addM(cur, -1))}. Edita el pago para cambiarlo.`));
+    return;
+  }
+  const pcs = T.pcs.filter((p) => p.amount > 0);
+  if (!pcs.length) {
+    Store.toast(L('Add income first. There are no paychecks this month.', 'Primero añade ingresos. No hay cobros este mes.'));
+    return;
+  }
+  const need = it.plan;
+  const mine = m.alloc[sid] || {};
+  const dates = it.virtual ? [] : it.dates.filter(Boolean);
+  const first = dates[0];
+  const itTitle = it.virtual ? `${e.name} ${L('for', 'para')} ${mName(kp(it.nk)[1])}` : e.name;
+
+  const pills = pcs.map((p) => {
+    const v = +mine[p.key] || 0;
+    const free = r2(p.amount - (T.used[p.key] - v));
+    const isLate = first != null && p.t != null && p.t > dates[dates.length - 1];
+    const isFull = Math.abs(v - need) < 0.005 && Object.keys(mine).filter((k) => +mine[k] > 0).length === 1;
+    return `<button type="button" class="qpill${isFull ? ' active' : ''}${isLate ? ' warn' : ''}" data-qpc="${esc(p.key)}"><span>${esc(pcName(p))}</span><small>${fm(free)} ${L('free', 'libre')}${isLate ? ' · ' + L('after due', 'tarde') : ''}</small></button>`;
+  }).join('');
+
+  const rows = pcs.map((p) => {
+    const v = +mine[p.key] || 0;
+    const free = r2(p.amount - (T.used[p.key] - v));
+    return `<div class="arow"><div><b>${esc(pcName(p))}</b><span class="mute">${esc(p.inc.name)} · ${fm(p.amount)} · ${fm(free)} ${L('free', 'libre')}${first != null && p.t != null && p.t > dates[dates.length - 1] ? ` · <b class="bad">${L('after due date', 'después del vencimiento')}</b>` : ''}</span></div><input type="number" step="0.01" min="0" inputmode="decimal" data-key="${esc(p.key)}" data-free="${free}" data-src="${esc(p.inc.sid || 'carry')}" value="${v ? v.toFixed(2) : ''}" placeholder="0.00" aria-label="${esc(pcName(p))}"></div>`;
+  }).join('');
+
+  openModal(
+    `<h2 id="dlgTitle">${L('Pay', 'Pagar')} “${esc(itTitle)}” ${L('from…', 'con…')}</h2>
+     <p class="mute" style="margin:0">${it.virtual ? L(`${fm(need)} to set aside now for ${kLabel(it.nk)}`, `${fm(need)} para apartar ahora para ${kLabel(it.nk)}`) + (it.dates[0] ? ' · ' + L('due', 'vence') + ' ' + sDate(it.dates[0]) : '') : `${fm(need)} ${L('planned this month', 'previsto este mes')}${dates.length ? ' · ' + L('due', 'vence') + ' ' + dates.map(sDate).join(L(' & ', ' y ')) : ''}`}</p>
+     <div style="margin-top:12px"><span class="tlab">${L('One-tap assign full amount', 'Asignar el total con un toque')}</span><div class="qmove">${pills}</div></div>
+     <details style="margin-top:8px"${Object.keys(mine).filter((k) => +mine[k] > 0).length > 1 ? ' open' : ''}><summary>${L('Split across multiple paychecks', 'Dividir entre varios cobros')}</summary><div class="alist">${rows}</div></details>
+     <p id="asum" style="margin:10px 0 0"></p>
+     <div class="actions"><button class="btn" id="a50">${L('50/50 split', 'Dividir 50/50')}</button><button class="btn ghost" id="aclr">${L('Clear', 'Borrar')}</button><span class="sp"></span><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary" id="asave">${L('Save', 'Guardar')}</button></div>`,
+    (d) => {
+      const ins = [...d.querySelectorAll('input[data-key]')];
+      const upd = () => {
+        const t = r2(ins.reduce((s, i) => s + (+i.value || 0), 0));
+        const df = r2(need - t);
+        d.querySelector('#asum').innerHTML = `${L('Assigned', 'Asignado')} <b>${fm(t)}</b> ${L('of', 'de')} ${fm(need)} · ${Math.abs(df) < 0.005 ? `<span class="ok">${L('fully covered', 'totalmente cubierto')}</span>` : df > 0 ? `<span class="warn">${fm(df)} ${L('still unassigned', 'sin asignar')}</span>` : `<span class="bad">${fm(-df)} ${L('more than planned', 'más de lo previsto')}</span>`}`;
+        ins.forEach((i) => i.classList.toggle('over', (+i.value || 0) > +i.dataset.free + 0.004));
+        const activeKeys = ins.filter((i) => +i.value > 0);
+        d.querySelectorAll('[data-qpc]').forEach((b) => {
+          b.classList.toggle('active', activeKeys.length === 1 && activeKeys[0].dataset.key === b.dataset.qpc && Math.abs(+activeKeys[0].value - need) < 0.005);
+        });
+      };
+      ins.forEach((i) => i.addEventListener('input', upd));
+      upd();
+
+      const saveAll = () => {
+        Store.checkpoint();
+        const a = {};
+        for (const key in mine) if (!T.keys.has(key)) a[key] = mine[key];
+        ins.forEach((i) => { const v = r2(i.value); if (v > 0) a[i.dataset.key] = v; });
+        if (Object.keys(a).length) m.alloc[sid] = a;
+        else delete m.alloc[sid];
+        closeModal();
+        Store.commit();
+      };
+
+      // One-tap paycheck pill assigns 100% and saves immediately!
+      d.querySelectorAll('[data-qpc]').forEach((b) => (b.onclick = () => {
+        ins.forEach((i) => (i.value = i.dataset.key === b.dataset.qpc ? need.toFixed(2) : ''));
+        saveAll();
+        Store.toast(L(`Assigned “${itTitle}” to ${b.querySelector('span').textContent}.`, `“${itTitle}” asignado a ${b.querySelector('span').textContent}.`), true);
+      }));
+
+      d.querySelector('#a50').onclick = () => {
+        d.querySelector('details').open = true;
+        let pick = ins.filter((i) => +i.value > 0);
+        if (pick.length < 2) {
+          const by = {};
+          ins.forEach((i) => (by[i.dataset.src] = by[i.dataset.src] || []).push(i));
+          const g = Object.values(by).find((a) => a.length >= 2);
+          pick = g ? g.slice(0, 2) : ins.slice(0, 2);
+        }
+        if (pick.length < 2) { Store.toast(L('You need at least two paychecks this month to split.', 'Necesitas al menos dos cobros este mes para dividir.')); return; }
+        const n = pick.length;
+        const b = Math.floor((need * 100) / n) / 100;
+        ins.forEach((i) => (i.value = ''));
+        pick.forEach((i, j) => (i.value = (j === n - 1 ? r2(need - b * (n - 1)) : b).toFixed(2)));
+        upd();
+      };
+      d.querySelector('#aclr').onclick = () => { ins.forEach((i) => (i.value = '')); upd(); };
+      d.querySelector('#asave').onclick = saveAll;
+    }
+  );
+}
+
+/* ---------- Daily Expense modal (with inline math + quick link shortcut) ---------- */
+export function dailyModal(id, date) {
+  const S = Store.S;
+  const f = id ? findDaily(id) : null;
+  if (id && !f) return;
+  const todayStr = getTodayStr();
+  const it = f ? f.x : { date: date || todayStr, amt: '', cat: S.settings.lastCat || 'groceries', note: '' };
+  let cat = dcOf(S, it.cat)?.id || S.settings.dcats[0].id;
+  const rcs = [...(it.rc || [])];
+
+  openModal(
+    `<form id="df" novalidate>
+      <h2 id="dlgTitle">${f ? L('Edit daily expense', 'Editar gasto diario') : L('Add a daily expense', 'Añadir un gasto diario')}</h2>
+      ${f ? '' : favRow('data-mfav')}
+      <label class="bigamt math-wrap">
+        <span>${L('Amount', 'Monto')} <span class="hint">${L('supports math like 48/2 or 12+4.5', 'acepta cálculos como 48/2 o 12+4.5')}</span></span>
+        <input name="amt" type="text" inputmode="decimal" placeholder="0.00" value="${esc(it.amt)}" autofocus>
+        <span id="dmath" class="math-prev" hidden></span>
+      </label>
+      ${catChips(cat, 'mcat')}
+      <p class="mute linkhint"><span id="lh">${esc(linkText(it.date.slice(0, 7), cat))}</span> · <button type="button" class="link" id="dlkset" style="color:var(--acc)">${L('Change link', 'Cambiar vínculo')}</button></p>
+      <div class="two">
+        <label>${L('Date', 'Fecha')}<input type="date" name="date" value="${esc(it.date)}"></label>
+        <label>${L('Note', 'Nota')} <span class="hint">${L('optional', 'opcional')}</span><input name="note" maxlength="60" value="${esc(it.note)}" placeholder="${L('e.g. Lunch with Ana', 'p. ej. Comida con Ana')}"></label>
+      </div>
+      ${rcField()}
+      <p id="derr" class="bad" hidden></p>
+      <div class="actions">${f ? `<button type="button" class="btn danger" id="ddel">${L('Delete', 'Eliminar')}</button>` : ''}<span class="sp"></span><button type="button" class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button>${f ? '' : `<button type="button" class="btn" id="dmore">${L('Save & add another', 'Guardar y añadir otro')}</button>`}<button class="btn primary">${L('Save', 'Guardar')}</button></div>
+    </form>`,
+    (d) => {
+      const fmEl = d.querySelector('#df');
+      const rcDraw = wireRcField(d, rcs);
+      wireMathInput(fmEl.amt, d.querySelector('#dmath'));
+      const lh = () => (d.querySelector('#lh').textContent = linkText((fmEl.date.value || todayStr).slice(0, 7), cat));
+      d.querySelectorAll('[data-mcat]').forEach((b) => (b.onclick = () => {
+        cat = b.dataset.mcat;
+        d.querySelectorAll('[data-mcat]').forEach((x) => x.setAttribute('aria-checked', x === b));
+        lh();
+      }));
+      fmEl.date.addEventListener('change', lh);
+      d.querySelector('#dlkset').onclick = () => { closeModal(); settingsModal('daily'); };
+      d.querySelectorAll('[data-mfav]').forEach((b) => (b.onclick = () => {
+        const dt = pd(fmEl.date.value) ? fmEl.date.value : todayStr;
+        closeModal();
+        useFav(b.dataset.mfav, dt);
+      }));
+      if (f) d.querySelector('#ddel').onclick = () => { closeModal(); delDaily(id); };
+
+      const go = (more) => {
+        const amt = parseAmountField(fmEl.amt.value);
+        const dt = pd(fmEl.date.value) ? fmEl.date.value : null;
+        const err = (t) => { const e = d.querySelector('#derr'); e.textContent = t; e.hidden = false; };
+        if (!(amt > 0)) return err(L('Enter a valid amount (e.g. 12.50 or 35/2).', 'Escribe un monto válido (p. ej. 12.50 o 35/2).'));
+        if (!dt) return err(L('Pick a date.', 'Elige una fecha.'));
+        if (f) {
+          Store.checkpoint();
+          const nk = dt.slice(0, 7);
+          Object.assign(f.x, { amt: r2(amt), cat, note: fmEl.note.value.trim(), date: dt });
+          if (rcs.length) f.x.rc = [...rcs]; else delete f.x.rc;
+          if (nk !== f.k) {
+            S.months[f.k].daily = S.months[f.k].daily.filter((x) => x !== f.x);
+            ensureMonth(S, nk).daily.push(f.x);
+          }
+          S.settings.lastCat = cat;
+          closeModal();
+          Store.commit();
+          Store.toast(L('Expense updated.', 'Gasto actualizado.'), true);
+          return;
+        }
+        addDaily(dt, amt, cat, fmEl.note.value.trim(), rcs);
+        if (more) { fmEl.amt.value = ''; fmEl.note.value = ''; d.querySelector('#dmath').hidden = true; rcs.length = 0; rcDraw(); fmEl.amt.focus(); }
+        else closeModal();
+      };
+      fmEl.onsubmit = (ev) => { ev.preventDefault(); go(false); };
+      if (!f) d.querySelector('#dmore').onclick = () => go(true);
+    }
+  );
+}
+
+/* ---------- Month-End Wrap-Up / New Month Kickoff ---------- */
+export function wrapUpModal() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const prev = Store.prevWithData(cur);
+  if (!prev) {
+    Store.toast(L('No earlier month found to wrap up yet.', 'Aún no hay un mes anterior para cerrar.'));
+    return;
+  }
+
+  const draw = (d) => {
+    const pm = getMonth(S, prev);
+    const curM = getMonth(S, cur);
+    const unpaid = pm.expenses.filter((e) => !e.paid && planned(S, e, prev, Store.memo) > 0);
+    const prevT = totals(S, prev, Store.memo);
+    const stPrev = cfStart(S, prev, Store.memo, Store.cfMemo);
+    const projEnd = stPrev ? cashflow(S, prev, stPrev.v, Store.memo).end : null;
+    const extras = extraChecks(S, cur, 1);
+
+    const unpaidHtml = unpaid.length
+      ? `<ul class="wrap-list">${unpaid.map((e) => `<li><span><b>${esc(e.name)}</b> <span class="mute">· ${fm(actv(S, e, prev, Store.memo) ?? planned(S, e, prev, Store.memo))}</span></span><button type="button" class="btn small" data-wpaid="${esc(e.sid)}">${L('Mark paid', 'Marcar pagado')}</button></li>`).join('')}</ul>`
+      : `<p class="ok" style="margin:0">✓ ${L(`Every bill in ${kLabel(prev)} is marked paid.`, `Todos los pagos de ${kLabel(prev)} están marcados como pagados.`)}</p>`;
+
+    d.innerHTML = `<h2 id="dlgTitle">✨ ${L(`Kick off ${kLabel(cur)}`, `Preparar ${kLabel(cur)}`)}</h2>
+      <p class="mute" style="margin:0 0 14px">${L(`Review ${kLabel(prev)} and set up ${kLabel(cur)} in one quick pass.`, `Revisa ${kLabel(prev)} y prepara ${kLabel(cur)} en un solo paso.`)}</p>
+      <div class="setbody">
+        <section class="wrap-sec">
+          <h3>1. ${L(`Unpaid bills in ${kLabel(prev)}`, `Pagos pendientes en ${kLabel(prev)}`)}</h3>
+          ${unpaidHtml}
+          <p class="mute" style="margin:0;font-size:13.5px">${L('Income', 'Ingresos')}: <b>${fm(prevT.income)}</b> · ${L('Spent', 'Gastado')}: <b>${fm(prevT.act + prevT.loose)}</b></p>
+        </section>
+        <section class="wrap-sec">
+          <h3>2. ${L(`Starting checking balance for ${kLabel(cur)}`, `Saldo inicial en cuenta para ${kLabel(cur)}`)}</h3>
+          <label>${L('Checking balance on the 1st', 'Saldo el día 1')}<input id="wbal" type="number" step="0.01" inputmode="decimal" value="${curM.startBal != null ? curM.startBal : (projEnd != null ? projEnd.toFixed(2) : '')}" placeholder="0.00"></label>
+          ${extras.length ? `<p class="ok" style="margin:0;font-size:14px">🎉 ${extras.map((x) => L(`${esc(x.i.name)} pays ${x.c} times in ${kLabel(cur)} (+${fm(x.extra)} extra!)`, `${esc(x.i.name)} paga ${x.c} veces en ${kLabel(cur)} (+${fm(x.extra)} extra)`)).join(' ')}</p>` : ''}
+        </section>
+        <section class="wrap-sec">
+          <h3>3. ${L('Carry over recurring items', 'Copiar elementos recurrentes')}</h3>
+          <label class="check"><input type="checkbox" id="wsug" checked> ${L('Auto-assign bills to paychecks after carrying over', 'Asignar automáticamente los pagos a los cobros al copiar')}</label>
+        </section>
+      </div>
+      <div class="actions" style="margin-top:16px">
+        <span class="sp"></span>
+        <button type="button" class="btn ghost" data-close>${L('Close', 'Cerrar')}</button>
+        <button type="button" class="btn primary" id="wgo">${L(`Set up ${kLabel(cur)}`, `Preparar ${kLabel(cur)}`)}</button>
+      </div>`;
+
+    d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = closeModal));
+    d.querySelectorAll('[data-wpaid]').forEach((b) => (b.onclick = () => {
+      const e = pm.expenses.find((x) => x.sid === b.dataset.wpaid);
+      if (!e) return;
+      Store.checkpoint();
+      e.paid = true;
+      if (actv(S, e, prev, Store.memo) == null) e.actual = planned(S, e, prev, Store.memo);
+      Store.commit();
+      draw(d);
+    }));
+    d.querySelector('#wgo').onclick = () => {
+      const bv = d.querySelector('#wbal').value.trim();
+      const autoSug = d.querySelector('#wsug').checked;
+      if (bv !== '' && isFinite(+bv)) ensureMonth(S, cur).startBal = r2(bv);
+      closeModal();
+      carryOver(cur, { autoSuggest: autoSug });
+    };
+  };
+
+  openModal('', (d) => draw(d), true);
+}
+
+/* ---------- Settings modal (with confirmation dialogs for destructive actions) ---------- */
+let setTab = 'look';
+let runtimeHooks = { onRunSetup: () => {}, getInstEvt: () => null, clearInstEvt: () => {}, isHosted: () => false, isInstalled: () => false };
+
+export function registerSettingsHooks(hooks) {
+  runtimeHooks = { ...runtimeHooks, ...hooks };
+}
+
+export function lookPickers(st) {
+  return `<div class="setgrp"><span class="tlab">${L('Language', 'Idioma')}</span><div class="seg" role="group">${[['en', 'English'], ['es', 'Español']].map(([k, l]) => `<button type="button" data-set="lang" data-v="${k}" aria-pressed="${st.lang === k}">${l}</button>`).join('')}</div></div>
+  <div class="setgrp"><span class="tlab">${L('Currency', 'Moneda')}</span><div class="seg" role="group">${[['USD', '$ USD'], ['EUR', '€ EUR']].map(([k, l]) => `<button type="button" data-set="currency" data-v="${k}" aria-pressed="${st.currency === k}">${l}</button>`).join('')}</div></div>
+  <div class="setgrp"><span class="tlab">${L('Color theme', 'Tema de color')}</span><div class="pals">${Object.entries(PALETTES).map(([k, p]) => `<button type="button" class="pal" data-set="palette" data-v="${k}" aria-pressed="${st.palette === k}" style="--a:${p[2]};--b:${p[3]}"><i></i><span>${L(p[0], p[1])}</span></button>`).join('')}</div></div>
+  <div class="setgrp"><span class="tlab">${L('Light or dark', 'Claro u oscuro')}</span><div class="seg" role="group">${[['auto', L('Match device', 'Según el dispositivo')], ['light', L('Light', 'Claro')], ['dark', L('Dark', 'Oscuro')]].map(([k, l]) => `<button type="button" data-set="theme" data-v="${k}" aria-pressed="${st.theme === k}">${l}</button>`).join('')}</div></div>
+  <div class="setgrp"><span class="tlab">${L('Type style', 'Tipografía')}</span><div class="seg fonts" role="group">${Object.entries(FONTS).map(([k, f]) => `<button type="button" data-set="font" data-v="${k}" aria-pressed="${st.font === k}" style="font-family:${esc(f[2])}">${L(f[0], f[1])}</button>`).join('')}</div></div>
+  <div class="setgrp"><span class="tlab">${L('Corners', 'Esquinas')}</span><div class="seg" role="group">${Object.entries(SHAPES).map(([k, f]) => `<button type="button" data-set="shape" data-v="${k}" aria-pressed="${st.shape === k}" class="shp-${k}">${L(f[0], f[1])}</button>`).join('')}</div></div>`;
+}
+
+export function wireLook(d, after) {
+  d.querySelectorAll('[data-set]').forEach((b) => (b.onclick = () => {
+    Store.S.settings[b.dataset.set] = b.dataset.v;
+    if (b.dataset.set === 'lang' || b.dataset.set === 'currency') setLocale(Store.S.settings);
+    applyLook();
+    Store.commit();
+    after();
+  }));
+}
+
+function lineOpts(sel, none) {
+  const its = getMonth(Store.S, Store.cur).expenses;
+  return `<option value="">${esc(none)}</option>` + its.map((e) => `<option value="${esc(e.sid)}"${e.sid === sel ? ' selected' : ''}>${esc(e.name)} · ${esc(tc(e.cat))}</option>`).join('');
+}
+
+export function settingsModal(initialTab) {
+  if (initialTab) setTab = initialTab;
+  const draw = (d) => {
+    const S = Store.S;
+    const cur = Store.cur;
+    const st = S.settings;
+    const lang = getLang();
+    const used = new Set(Object.values(S.months).flatMap((m) => m.expenses.flatMap((e) => [e.cat, ...(e.tags || [])])));
+    const usedD = new Set(Object.values(S.months).flatMap((m) => (m.daily || []).map((x) => x.cat)));
+    const tabs = [
+      ['look', L('Look & language', 'Aspecto e idioma')],
+      ['daily', L('Daily spending', 'Gastos diarios')],
+      ['budget', L('Budget', 'Presupuesto')],
+      ['data', L('Backup & data', 'Copias y datos')],
+    ];
+    let body = '';
+    if (setTab === 'look') {
+      body = lookPickers(st);
+    } else if (setTab === 'daily') {
+      const nolines = !getMonth(S, cur).expenses.length;
+      body = `<p class="mute" style="margin:0 0 12px;font-size:14px">${L('Daily expenses count toward a budget line, so planned vs. spent stays accurate. Pick your main day-to-day line, or point individual categories (like Groceries) to their own line.', 'Los gastos diarios cuentan para una partida del presupuesto, así lo previsto y lo gastado cuadran. Elige tu partida principal o apunta cada categoría a la suya.')}</p>
+        <label class="setrow"><b>${L('Daily expenses count toward', 'Los gastos diarios cuentan para')}</b><select id="dline">${lineOpts(st.dailyLine, L('Nothing: track them separately', 'Nada: llevarlos aparte'))}</select></label>
+        ${nolines ? `<p class="note">${L(`${kLabel(cur)} has no budget lines yet.`, `${kLabel(cur)} todavía no tiene partidas.`)} <button type="button" class="link" id="mkline" style="color:var(--acc)">${L('+ Create “Daily spending”', '+ Crear “Gastos diarios”')}</button></p>` : !st.dailyLine ? `<p class="note"><button type="button" class="link" id="mkline" style="color:var(--acc)">${L('+ Create a “Daily spending” line', '+ Crear una partida “Gastos diarios”')}</button></p>` : ''}
+        <h3 class="seth">${L('Daily categories', 'Categorías diarias')}</h3>
+        <p class="mute" style="margin:-6px 0 0;font-size:13px">${L('Emoji · color · name · budget line · monthly limit (alerts at 80% and 100%)', 'Emoji · color · nombre · partida · límite mensual (avisos al 80% y 100%)')}</p>
+        <div class="dcedit">${st.dcats.map((dc) => `<div class="dcrow" data-dc="${esc(dc.id)}"><input class="emo" maxlength="4" value="${esc(dc.emoji)}" aria-label="Emoji" data-dce="emoji"><input type="color" value="${esc(dc.color)}" aria-label="Color" data-dce="color"><input value="${esc(dcName(dc, lang))}" maxlength="30" aria-label="${L('Name', 'Nombre')}" data-dce="name"><select data-dce="link" aria-label="${L('Counts toward', 'Cuenta para')}">${lineOpts(dc.link, L('Same as above', 'Igual que arriba'))}</select><input data-dce="limit" type="number" min="0" step="1" inputmode="decimal" value="${+dc.limit > 0 ? esc(dc.limit) : ''}" placeholder="${L('No limit', 'Sin límite')}" aria-label="${L('Monthly limit', 'Límite mensual')}">${usedD.has(dc.id) || st.dcats.length < 2 ? '<span></span>' : `<button type="button" class="link rmx" data-rmdc="${esc(dc.id)}" aria-label="${L('Remove', 'Quitar')}">×</button>`}</div>`).join('')}</div>
+        <div style="display:flex;gap:8px;margin-top:10px"><input id="ndc" placeholder="${L('New daily category', 'Nueva categoría diaria')}" maxlength="30"><button class="btn" id="adc">${L('Add', 'Añadir')}</button></div>
+        <h3 class="seth">⭐ ${L('Favorites', 'Favoritos')}</h3>
+        ${st.favs.length ? `<div class="dcedit">${st.favs.map((fv) => { const dc = dcOf(S, fv.cat); return `<div class="favedit" data-fv="${esc(fv.id)}"><span class="dbadge sm" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><input data-fve="note" maxlength="40" value="${esc(fv.note)}" placeholder="${esc(dcName(dc, lang))}" aria-label="${L('Name', 'Nombre')}"><input data-fve="amt" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(fv.amt)}" aria-label="${L('Amount', 'Monto')}"><button type="button" class="link rmx" data-rmfv="${esc(fv.id)}" aria-label="${L('Remove', 'Quitar')}">×</button></div>`; }).join('')}</div>` : `<p class="mute" style="font-size:14px;margin:0">${L('No favorites yet. In Daily, tap ☆ next to any expense to add it here.', 'Aún no hay favoritos. En Diario, toca ☆ junto a cualquier gasto para añadirlo aquí.')}</p>`}`;
+    } else if (setTab === 'budget') {
+      body = `<label class="check" style="display:flex;gap:10px;align-items:flex-start;font-weight:500"><input type="checkbox" id="roll"${st.rollover ? ' checked' : ''}><span><b>${L('Roll unspent money into next month', 'Pasar el dinero no gastado al mes siguiente')}</b><br><span class="mute">${L('Last month’s income minus what you spent shows up as a “Carryover” you can assign.', 'Los ingresos del mes pasado menos lo gastado aparecen como un “Arrastre” que puedes asignar.')}</span></span></label>
+        <h3 class="seth">${L('Budget categories', 'Categorías del presupuesto')}</h3>
+        <div class="catlist" id="cats">${st.categories.map((c) => `<span><input type="color" value="${esc(catColor(S, c))}" data-ccol="${esc(c)}" aria-label="${L('Color for', 'Color de')} ${esc(tc(c))}">${esc(tc(c))}${used.has(c) || st.categories.length < 2 ? '' : `<button type="button" data-rm="${esc(c)}" aria-label="${L('Remove', 'Quitar')} ${esc(tc(c))}">×</button>`}</span>`).join('')}</div>
+        <div style="display:flex;gap:8px"><input id="ncat" placeholder="${L('New category', 'Nueva categoría')}" maxlength="30"><button class="btn" id="acat">${L('Add', 'Añadir')}</button></div>
+        <p class="mute" style="font-size:13px;margin:6px 0 0">${L('Tap a color dot to change it. A category can be removed once nothing uses it.', 'Toca un color para cambiarlo. Una categoría se puede quitar cuando nada la use.')}</p>
+        <h3 class="seth">${L('Your goals', 'Tus metas')}</h3>
+        <div class="tchips">${Object.entries(GOALS).map(([k, g]) => `<button type="button" class="tchip" data-goal="${k}" aria-pressed="${st.goals.includes(k)}">${g[0]} ${L(g[1], g[2])}</button>`).join('')}</div>`;
+    } else {
+      const instEvt = runtimeHooks.getInstEvt();
+      body = `<p class="syncnote"><span class="sync" data-s="${Store.storageError ? 'error' : 'local'}">📱 ${L('Saved on this device', 'Guardado en este dispositivo')}</span> ${L('Everything saves locally in this browser and works offline. Nothing is sent anywhere. To move your budget to another device, save a backup file here and open it there.', 'Todo se guarda localmente en este navegador y funciona sin conexión. No se envía a ningún sitio. Para mover tu presupuesto a otro dispositivo, guarda una copia aquí y ábrela allí.')}</p>
+        ${runtimeHooks.isHosted() && !runtimeHooks.isInstalled() ? `<div class="savebox"><h3 class="seth">📱 ${L('Install it like an app', 'Instálala como una app')}</h3>
+        <p class="mute">${L('Get an icon on your home screen. It opens full screen, works offline and keeps your data on this device.', 'Ten un icono en tu pantalla de inicio. Se abre a pantalla completa, funciona sin conexión y guarda tus datos en este dispositivo.')}</p>
+        ${instEvt ? `<div class="actions" style="margin-top:8px"><button class="btn primary" id="sinst">📲 ${L('Install app', 'Instalar app')}</button></div>` : `<p class="insthow">${/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document ? L('In Safari, tap <b>Share</b> <span aria-hidden="true">⬆</span> and then <b>Add to Home Screen</b>.', 'En Safari, toca <b>Compartir</b> <span aria-hidden="true">⬆</span> y luego <b>Añadir a pantalla de inicio</b>.') : L('In Chrome or Edge, open the browser menu <b>⋮</b> and choose <b>Install app</b> or <b>Add to Home screen</b>.', 'En Chrome o Edge, abre el menú del navegador <b>⋮</b> y elige <b>Instalar app</b> o <b>Añadir a pantalla de inicio</b>.')}</p>`}</div>` : ''}
+        <div class="savebox"><h3 class="seth">💾 ${L('Full backup (with receipts)', 'Copia completa (con recibos)')}</h3>
+        <p class="mute">${L('One JSON file containing every month, setting, and receipt photo. Open it on any device to restore.', 'Un archivo JSON con todos los meses, ajustes y fotos de recibos. Ábrelo en cualquier dispositivo para restaurar.')}</p>
+        <div class="actions" style="margin-top:8px"><button class="btn primary" id="sbk">💾 ${L('Save backup file', 'Guardar copia')}</button><button class="btn" id="sopen">📂 ${L('Open backup file', 'Abrir copia')}</button></div></div>
+        <h3 class="seth">${L('Spreadsheet & setup', 'Hoja de cálculo y configuración')}</h3>
+        <div class="actions" style="margin-top:0"><button class="btn" id="sexp">${L('Export CSV', 'Exportar CSV')}</button><button class="btn" id="simp">${L('Import CSV', 'Importar CSV')}</button><button class="btn" id="sob">✨ ${L('Run setup again', 'Repetir la configuración')}</button></div>
+        <div class="actions"><button class="btn danger" id="clrM">${L('Clear', 'Borrar')} ${kLabel(cur)}</button><button class="btn danger" id="clrA">${L('Delete everything', 'Borrar todo')}</button></div>`;
+    }
+
+    d.innerHTML = `<h2 id="dlgTitle">${L('Settings', 'Ajustes')}</h2>
+      <div class="fchips settabs" role="tablist">${tabs.map(([k, l]) => `<button class="fchip" role="tab" data-st="${k}" aria-pressed="${setTab === k}">${l}</button>`).join('')}</div>
+      <div class="setbody">${body}</div>
+      <div class="actions"><span class="sp"></span><button class="btn primary" data-close>${L('Done', 'Listo')}</button></div>`;
+
+    d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = closeModal));
+    d.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { setTab = b.dataset.st; draw(d); }));
+    const q = (s) => d.querySelector(s);
+
+    if (setTab === 'look') wireLook(d, () => draw(d));
+    if (setTab === 'daily') {
+      q('#dline').onchange = (e) => { Store.checkpoint(); st.dailyLine = e.target.value || null; Store.commit(); draw(d); };
+      if (q('#mkline')) q('#mkline').onclick = () => { Store.checkpoint(); const e = newDailyLine(cur, 0); st.dailyLine = e.sid; Store.commit(); Store.toast(L('Added “Daily spending” to Plan → Expenses.', 'Se añadió “Gastos diarios” a Plan → Gastos.')); draw(d); };
+      d.querySelectorAll('[data-dce]').forEach((inp) => (inp.onchange = () => {
+        const dc = st.dcats.find((x) => x.id === inp.closest('[data-dc]').dataset.dc);
+        const f = inp.dataset.dce;
+        Store.checkpoint();
+        if (f === 'name') { const v = inp.value.trim(); dc.name = !v || (dcDef(dc.id) && v === dcDef(dc.id)[lang]) ? null : v; }
+        else if (f === 'link') dc.link = inp.value || null;
+        else if (f === 'limit') dc.limit = +inp.value > 0 ? r2(inp.value) : null;
+        else dc[f] = inp.value.trim() || dc[f];
+        Store.commit();
+      }));
+      d.querySelectorAll('[data-fve]').forEach((inp) => (inp.onchange = () => {
+        const fv = st.favs.find((x) => x.id === inp.closest('[data-fv]').dataset.fv);
+        if (!fv) return;
+        Store.checkpoint();
+        if (inp.dataset.fve === 'amt') { if (+inp.value > 0) fv.amt = r2(inp.value); }
+        else fv.note = inp.value.trim();
+        Store.commit();
+      }));
+      d.querySelectorAll('[data-rmfv]').forEach((b) => (b.onclick = () => { Store.checkpoint(); st.favs = st.favs.filter((x) => x.id !== b.dataset.rmfv); Store.commit(); draw(d); }));
+      d.querySelectorAll('[data-rmdc]').forEach((b) => (b.onclick = () => { Store.checkpoint(); st.dcats = st.dcats.filter((x) => x.id !== b.dataset.rmdc); Store.commit(); draw(d); }));
+      const add = () => { const v = q('#ndc').value.trim(); if (!v) return; Store.checkpoint(); const i = st.dcats.length; st.dcats.push({ id: 'c' + uid(), emoji: '🏷️', color: CAT_COL[i % CAT_COL.length], name: v, link: null }); Store.commit(); draw(d); };
+      q('#adc').onclick = add;
+      q('#ndc').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+    }
+    if (setTab === 'budget') {
+      q('#roll').onchange = (e) => { st.rollover = e.target.checked; Store.commit(); };
+      d.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { st.categories = st.categories.filter((x) => x !== b.dataset.rm); Store.commit(); draw(d); }));
+      d.querySelectorAll('[data-ccol]').forEach((i) => (i.onchange = () => { st.catColors[i.dataset.ccol] = i.value; Store.commit(); }));
+      const addc = () => { const v = q('#ncat').value.trim(); if (v && !st.categories.includes(v)) { st.categories.push(v); Store.commit(); } draw(d); };
+      q('#acat').onclick = addc;
+      q('#ncat').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addc(); } };
+      d.querySelectorAll('[data-goal]').forEach((b) => (b.onclick = () => { const g = b.dataset.goal; st.goals = st.goals.includes(g) ? st.goals.filter((x) => x !== g) : [...st.goals, g]; Store.commit(); draw(d); }));
+    }
+    if (setTab === 'data') {
+      q('#sinst') && (q('#sinst').onclick = async () => {
+        const e = runtimeHooks.getInstEvt();
+        runtimeHooks.clearInstEvt();
+        try {
+          await e.prompt();
+          const c = await e.userChoice;
+          if (c && c.outcome === 'accepted') Store.toast(L('Installed. Find Budget on your home screen.', 'Instalada. Busca Budget en tu pantalla de inicio.'));
+        } catch {}
+        draw(d);
+      });
+      q('#sexp').onclick = exportModal;
+      q('#sbk').onclick = saveBackup;
+      q('#sopen').onclick = openBackup;
+      q('#simp').onclick = importModal;
+      q('#sob').onclick = () => { closeModal(); runtimeHooks.onRunSetup(); };
+      q('#clrM').onclick = () => confirmDialog({
+        title: L(`Clear ${kLabel(cur)}?`, `¿Borrar ${kLabel(cur)}?`),
+        message: L(`All income, expenses, paycheck assignments, and daily spending in ${kLabel(cur)} will be removed.`, `Se eliminarán todos los ingresos, gastos, asignaciones y gastos diarios de ${kLabel(cur)}.`),
+        detail: L('Your other months stay untouched. You can undo right after.', 'Tus otros meses siguen intactos. Puedes deshacerlo justo después.'),
+        confirmLabel: L(`Clear ${kLabel(cur)}`, `Borrar ${kLabel(cur)}`),
+        onConfirm: () => {
+          Store.checkpoint();
+          delete Store.S.months[cur];
+          Store.commit();
+          Store.toast(L(`Cleared ${kLabel(cur)}.`, `Se borró ${kLabel(cur)}.`), true);
+        },
+      });
+      q('#clrA').onclick = () => confirmDialog({
+        title: L('Delete everything?', '¿Borrar todos los datos?'),
+        message: L('This permanently erases all months, favorites, daily links, and stored receipt photos on this device.', 'Esto borra todos los meses, favoritos, vínculos diarios y fotos de recibos guardados en este dispositivo.'),
+        detail: L('Tip: Save a backup file first if you might ever want this data again.', 'Consejo: Guarda una copia de seguridad antes si crees que podrías necesitar estos datos.'),
+        confirmLabel: L('Delete everything', 'Borrar todo'),
+        onConfirm: async () => {
+          Store.checkpoint();
+          Store.S.months = {};
+          Store.S.settings.dailyLine = null;
+          Store.S.settings.dcats.forEach((dc) => { dc.link = null; dc.limit = null; });
+          Store.S.settings.favs = [];
+          Store.S.example = false;
+          Store.S.seeded = true;
+          await wipeAllReceipts();
+          Store.commit();
+          Store.toast(L('All data deleted.', 'Se borraron todos los datos.'), true);
+        },
+      });
+    }
+  };
+  openModal('', (d) => draw(d), true);
+}

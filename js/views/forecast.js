@@ -1,0 +1,114 @@
+/* Hub 4: Forecast — Sub-tabs: Cash Flow (interactive scrubber + timeline) · Debts */
+import {
+  addM, cap, dfmt, esc, fm, kLabel, kp, kShort, L, mName, moN, r2, sDate, wdShort, wk0,
+} from '../i18n.js';
+import {
+  cashflow, catColor, cfStart, debtStart, getMonth, hasData, monthlyAvg, payoff,
+} from '../math.js';
+import { Store } from '../storage.js';
+import { emptyCard } from './home.js';
+
+export const extraVals = {};
+
+export function whatIf(e, B, P, base, x) {
+  if (!(x > 0)) return L('Type an amount to see how much sooner you’d be debt-free.', 'Escribe un monto para ver cuánto antes terminarías de pagar.');
+  const po = payoff(B, e.debtApr, P + x);
+  if (!po) return '';
+  if (!base) return L(`Paying ${fm(P + x)} a month clears it in ${moN(po.n)}, by ${kLabel(addM(Store.cur, po.n - 1))}.`, `Pagando ${fm(P + x)} al mes la terminas en ${moN(po.n)}, en ${kLabel(addM(Store.cur, po.n - 1))}.`);
+  const sv = base.n - po.n;
+  return L(`Done by ${kLabel(addM(Store.cur, po.n - 1))}: <b>${moN(sv)} sooner</b>, and you’d save <b>${fm(base.int - po.int)}</b> in interest.`, `Terminada en ${kLabel(addM(Store.cur, po.n - 1))}: <b>${moN(sv)} antes</b>, y ahorrarías <b>${fm(base.int - po.int)}</b> en intereses.`);
+}
+
+function vCashflow() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const m = getMonth(S, cur);
+  if (!hasData(m)) return emptyCard();
+  const st = cfStart(S, cur, Store.memo, Store.cfMemo);
+  const start = st ? st.v : 0;
+  const C = cashflow(S, cur, start, Store.memo);
+  const [y, mo] = kp(cur);
+  const off = (new Date(Date.UTC(y, mo, 1)).getUTCDay() - wk0() + 7) % 7;
+  const lowDay = C.low.v < start - 0.004 ? C.low.t : null;
+
+  const cells = wdShort().map((w) => `<div class="cal-h">${w}</div>`).join('')
+    + '<div class="cal-c blank"></div>'.repeat(off)
+    + C.days.map((d) => {
+      const evs = d.evs.length > 5 ? [...d.evs.slice(0, 4), { name: L(`+${d.evs.length - 4} more`, `+${d.evs.length - 4} más`), amt: 0, more: true }] : d.evs;
+      return `<div class="cal-c${d.end < -0.004 ? ' neg' : ''}${d.t === lowDay ? ' low' : ''}"><span class="dn">${d.d}</span>${evs.map((x) => `<span class="ev ${x.amt > 0 ? 'in' : ''}${x.paid ? ' paid' : ''}" title="${esc(x.name)} ${fm(x.amt)}"><i>${esc(x.name)}</i>${x.more ? '' : `<b>${x.amt > 0 ? '+' : '−'}${fm(Math.abs(x.amt))}</b>`}</span>`).join('')}${d.evs.length ? `<span class="eb">${fm(d.end)}</span>` : ''}</div>`;
+    }).join('');
+
+  const agenda = C.days.filter((d) => d.evs.length).map((d) => `<li class="${d.end < -0.004 ? 'neg' : ''}"><div class="ad"><b>${cap(dfmt(d.t, { weekday: 'short' }).replace('.', ''))}</b><span>${d.d}</span></div><div>${d.evs.map((x) => `<div class="ae${x.paid ? ' paid' : ''}"><span>${esc(x.name)}</span><span class="num ${x.amt > 0 ? 'ok' : ''}">${x.amt > 0 ? '+' : '−'}${fm(Math.abs(x.amt))}</span></div>`).join('')}<div class="ab">${L('Balance', 'Saldo')} ${fm(d.end)}</div></div></li>`).join('');
+  const nextName = mName(kp(addM(cur, 1))[1]);
+
+  return `<div class="secthead"><h2>${L('Cash flow for', 'Flujo de caja de')} ${kLabel(cur)}</h2></div>
+    <div class="cfin">
+      <label>${L(`Checking balance on ${mName(mo)} 1`, `Saldo en cuenta el 1 de ${mName(mo).toLowerCase()}`)}<input type="number" step="0.01" inputmode="decimal" data-startbal="1" value="${m.startBal != null ? m.startBal : ''}" placeholder="${st ? st.v.toFixed(2) : '0.00'}"></label>
+      <p class="mute">${m.startBal != null ? L('Paychecks are added and bills are taken out on their dates. Daily expenses come out on the day you logged them.', 'Los cobros se suman y los pagos se restan en sus fechas. Los gastos diarios salen el día en que los registraste.') : st ? L(`Estimated from where ${esc(kLabel(st.from))} ends. Type your real balance to correct it.`, `Estimado a partir del cierre de ${esc(kLabel(st.from))}. Escribe tu saldo real para corregirlo.`) : L(`Type what’s in your checking account on the 1st to see your real day-by-day balance. Until then it starts at ${fm(0)}.`, `Escribe lo que tienes en la cuenta el día 1 para ver tu saldo real día a día. Hasta entonces empieza en ${fm(0)}.`)}</p>
+    </div>
+    <div class="figs cf3">
+      <div class="fig"><b class="${C.low.v < -0.004 ? 'bad' : ''}">${fm(C.low.v)}</b><span>${L('Lowest point', 'Punto más bajo')}${lowDay ? ' · ' + sDate(lowDay) : L(' · the 1st', ' · el día 1')}</span></div>
+      <div class="fig"><b>${fm(C.end)}</b><span>${L('Ends the month at', 'Termina el mes en')}</span></div>
+      ${C.reserved > 0 ? `<div class="fig"><b>${fm(C.reserved)}</b><span>${L(`Of that, set aside for ${esc(nextName)} bills`, `De eso, apartado para pagos de ${esc(nextName.toLowerCase())}`)}</span></div>` : `<div class="fig"><b>${fm(r2(C.end - start))}</b><span>${L('Change over the month', 'Cambio en el mes')}</span></div>`}
+    </div>
+    ${C.low.v < -0.004 ? `<div class="alert"><b>${L(`Your balance dips below ${fm(0)} on ${sDate(C.days.find((d) => d.end < -0.004).t)}.`, `Tu saldo baja de ${fm(0)} el ${sDate(C.days.find((d) => d.end < -0.004).t)}.`)}</b> ${L('Move a bill to a later paycheck, pay it from last month’s paychecks, or keep a bigger cushion in checking.', 'Pasa un pago a un cobro posterior, págalo con los ingresos del mes anterior, o deja más colchón en la cuenta.')}</div>` : ''}
+    <div class="chart-readout" id="cfReadout" style="margin-top:18px"></div>
+    <div class="cfchart" role="img" aria-label="${L('Checking balance through the month', 'Saldo de la cuenta durante el mes')}: ${fm(start)} → ${fm(C.end)}"><svg id="cfsvg"></svg></div>
+    <div class="cal">${cells}</div><ol class="agenda">${agenda}</ol>
+    <p class="mute" style="font-size:13px">${L('Money for bills that come every few months is shown leaving checking on the paycheck that funds it, as if you move it to savings.', 'El dinero para pagos que llegan cada varios meses sale de la cuenta con el cobro que lo financia, como si lo pasaras a ahorros.')} ${C.loose ? L('Items with no paycheck assigned are shown on the 1st.', 'Lo que no tiene cobro asignado aparece el día 1.') : ''}</p>`;
+}
+
+function vDebts() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const m = getMonth(S, cur);
+  const list = m.expenses.filter((e) => e.debtBal != null);
+  const untracked = m.expenses.filter((e) => e.cat === 'Debt' && e.debtBal == null);
+  const add = untracked.length
+    ? `<p class="mute" style="font-size:14px">${L('Not tracked yet:', 'Sin seguimiento aún:')} ${untracked.map((e) => `<button class="link" data-act="edit-exp" data-id="${esc(e.sid)}" style="color:var(--acc)">${esc(e.name)}</button>`).join(', ')}. ${L('Open one and tick “Track the balance and interest”.', 'Abre una y marca “Seguir el saldo y los intereses”.')}</p>`
+    : '';
+  if (!list.length) {
+    return `<div class="empty"><h2>${L('Track what you owe', 'Sigue lo que debes')}</h2><p>${L('Add a bill in the Debt category, tick “Track the balance and interest”, and enter the balance and rate. You’ll see your payoff date, the interest left, and how much sooner extra payments get you there.', 'Añade un pago en la categoría Deudas, marca “Seguir el saldo y los intereses” y escribe el saldo y la tasa. Verás cuándo terminas, los intereses que faltan y cuánto antes llegas pagando de más.')}</p><div class="row"><button class="btn primary" data-act="add-exp" data-cat="Debt">${L('+ Add a debt', '+ Añadir una deuda')}</button></div>${add}</div>`;
+  }
+  const rows = list.map((e) => { const B = debtStart(S, e, cur, Store.memo); const P = r2(monthlyAvg(e)); return { e, B, P, po: payoff(B, e.debtApr, P) }; });
+  const tot = r2(rows.reduce((s, r) => s + r.B, 0));
+  const totP = r2(rows.reduce((s, r) => s + r.P, 0));
+  const totI = r2(rows.reduce((s, r) => s + (r.po ? r.po.int : 0), 0));
+  const never = rows.filter((r) => !r.po);
+  const maxN = Math.max(1, ...rows.map((r) => (r.po ? r.po.n : 0)));
+  const free = never.length ? null : maxN;
+  const live = rows.filter((r) => r.B > 0.005);
+  const hi = [...live].sort((a, b) => (+b.e.debtApr || 0) - (+a.e.debtApr || 0))[0];
+  const lo = [...live].sort((a, b) => a.B - b.B)[0];
+  const strat = live.length > 1
+    ? `<p class="say">${L(`Have extra money? Put it toward <b>${esc(hi.e.name)}</b> first. It has the highest rate (${+hi.e.debtApr || 0}%), so it saves you the most interest.`, `¿Tienes dinero extra? Ponlo primero en <b>${esc(hi.e.name)}</b>. Tiene la tasa más alta (${+hi.e.debtApr || 0}%), así que te ahorra más intereses.`)} ${lo !== hi ? L(`If you’d rather get a quick win, paying off <b>${esc(lo.e.name)}</b> (smallest balance) first works too.`, `Si prefieres una victoria rápida, terminar primero <b>${esc(lo.e.name)}</b> (el saldo más pequeño) también funciona.`) : ''}</p>`
+    : '';
+  const tl = rows.map((r) => `<div class="brow"><span>${esc(r.e.name)}</span><div class="track" style="height:18px"><i style="width:${r.po ? Math.max(2, (r.po.n / maxN) * 100) : 100}%;background:${r.po ? catColor(S, 'Debt') : 'var(--bad)'}"></i></div><small>${r.B <= 0.005 ? L('Paid off', 'Pagada') : r.po ? `${kShort(addM(cur, r.po.n - 1))} · ${r.po.n} ${L('mo', 'm')}` : `<span class="bad">${L('Never at this payment', 'Nunca con este pago')}</span>`}</small></div>`).join('');
+  const cards = rows.map((r) => {
+    const e = r.e;
+    const x = extraVals[e.sid] || '';
+    return `<article class="dcard"><header><h3>${esc(e.name)}</h3><button class="btn small" data-act="edit-exp" data-id="${esc(e.sid)}">${L('Edit', 'Editar')}</button></header>
+      <dl><div><dt>${L('Balance now', 'Saldo actual')}</dt><dd>${fm(r.B)}</dd></div><div><dt>${L('Rate', 'Tasa')}</dt><dd>${+e.debtApr || 0}% ${L('APR', 'TAE')}</dd></div><div><dt>${L('Paying', 'Pagas')}</dt><dd>${fm(r.P)}/${L('mo', 'mes')}</dd></div><div><dt>${L('Interest left', 'Intereses restantes')}</dt><dd>${r.po ? fm(r.po.int) : '—'}</dd></div></dl>
+      <p class="${r.po ? '' : 'bad'}" style="margin:8px 0 0">${r.B <= 0.005 ? L('Paid off. Nice work.', 'Pagada. ¡Bien hecho!') : r.po ? L(`Paid off in <b>${kLabel(addM(cur, r.po.n - 1))}</b> at this pace.`, `Terminada en <b>${kLabel(addM(cur, r.po.n - 1))}</b> a este ritmo.`) : L(`${fm(r.P)} a month doesn’t cover the ${fm((r.B * (+e.debtApr || 0)) / 1200)} of monthly interest, so the balance won’t go down.`, `${fm(r.P)} al mes no cubren los ${fm((r.B * (+e.debtApr || 0)) / 1200)} de intereses mensuales, así que el saldo no baja.`)}</p>
+      ${r.B > 0.005 ? `<label class="wi">${L('What if I pay extra each month?', '¿Y si pago más cada mes?')} <input type="number" step="1" min="0" inputmode="decimal" data-extra="${esc(e.sid)}" value="${esc(x)}" placeholder="50"></label><p class="mute wir" id="wi-${esc(e.sid)}">${whatIf(e, r.B, r.P, r.po, +x)}</p>` : ''}</article>`;
+  }).join('');
+
+  return `<section class="hero rise">
+      <div><p class="kicker">${L('Debt-free by', 'Sin deudas en')}</p><div class="big${free ? '' : ' neg'}">${free ? esc(kShort(addM(cur, free - 1))) : L('Not yet', 'Aún no')}</div><p class="say">${free ? L(`${moN(free)} from now if you keep paying ${fm(totP)} a month across ${rows.length} debt${rows.length > 1 ? 's' : ''}.`, `Dentro de ${moN(free)} si sigues pagando ${fm(totP)} al mes entre ${rows.length} deuda${rows.length > 1 ? 's' : ''}.`) : L(`${esc(never.map((r) => r.e.name).join(', '))} won’t shrink at the current payment. Raise it above the monthly interest.`, `${esc(never.map((r) => r.e.name).join(', '))} no baja con el pago actual. Súbelo por encima de los intereses mensuales.`)}</p></div>
+      <div class="figs"><div class="fig"><b>${fm(tot)}</b><span>${L('Total owed', 'Total adeudado')}</span></div><div class="fig"><b>${fm(totP)}</b><span>${L('Paying each month', 'Pagas cada mes')}</span></div><div class="fig"><b>${fm(totI)}</b><span>${L('Interest still to pay', 'Intereses por pagar')}</span></div><div class="fig"><b>${rows.length}</b><span>${L('Debts tracked', 'Deudas seguidas')}</span></div></div>
+    </section>
+    ${strat}
+    <section class="sect"><div class="secthead"><h2>${L('Payoff timeline', 'Calendario de pago')}</h2><span class="mute">${L('bar length is months left', 'el largo de la barra son los meses que faltan')}</span></div><div class="bars">${tl}</div></section>
+    <section class="sect"><div class="secthead"><h2>${L('Your debts', 'Tus deudas')}</h2><button class="btn" data-act="add-exp" data-cat="Debt">${L('+ Add a debt', '+ Añadir una deuda')}</button></div>${add}<div class="dcards">${cards}</div>
+      <p class="mute" style="font-size:13px">${L('Balances move forward each month using what you paid (your actual amount, or the planned one). Interest is estimated monthly from the APR, so your statement may differ slightly.', 'Los saldos avanzan cada mes según lo que pagaste (el monto real o el previsto). Los intereses se estiman cada mes a partir de la TAE, así que tu extracto puede variar un poco.')}</p>
+    </section>`;
+}
+
+export function vForecast() {
+  const sub = Store.S.settings.forecastSub || 'cashflow';
+  const subnav = `<div class="subnav" role="tablist" aria-label="${L('Forecast sections', 'Secciones de Pronóstico')}">
+    <button role="tab" data-sub="cashflow" aria-selected="${sub === 'cashflow'}">${L('Cash flow', 'Flujo de caja')}</button>
+    <button role="tab" data-sub="debts" aria-selected="${sub === 'debts'}">${L('Debts', 'Deudas')}</button>
+  </div>`;
+  return subnav + (sub === 'debts' ? vDebts() : vCashflow());
+}

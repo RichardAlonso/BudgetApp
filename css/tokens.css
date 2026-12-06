@@ -1,0 +1,163 @@
+/* Design tokens: 7 palettes × light/dark, 3 font pairings, 3 corner shapes, privacy blur */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #0d1416);
+  --panel: light-dark(#f5f6f6, #121d20);
+  --panel2: light-dark(#eceeef, #18272b);
+  --ink: light-dark(#14161a, #e3e9ea);
+  --mute: light-dark(#596168, #93a3a8);
+  --rule: light-dark(#dde1e3, #22343a);
+  --acc: light-dark(#0b5d63, #5cbcb3);
+  --accink: light-dark(#ffffff, #062326);
+  --soft: light-dark(#e4f0f0, #12302f);
+  --bad: light-dark(#a3242f, #f08a8f);
+  --badsoft: light-dark(#f8e6e7, #3a1c1f);
+  --warn: light-dark(#8a5a00, #e8b44f);
+  --warnsoft: light-dark(#fbf1dc, #33280f);
+  --shadow: light-dark(0 10px 40px rgba(20, 22, 26, 0.16), 0 10px 40px rgba(0, 0, 0, 0.6));
+  --hf: "Libre Caslon Text", Georgia, serif;
+  --bf: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --hw: 400;
+  --r: 10px;
+  --rl: 16px;
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+:root[data-palette="ocean"] {
+  --bg: light-dark(#ffffff, #0b1220);
+  --panel: light-dark(#f3f6fb, #111a2b);
+  --panel2: light-dark(#e7edf6, #18233a);
+  --ink: light-dark(#121722, #e4e9f2);
+  --mute: light-dark(#5a6475, #97a3b8);
+  --rule: light-dark(#dbe2ec, #23304a);
+  --acc: light-dark(#1f4fb8, #7ea6ff);
+  --accink: light-dark(#ffffff, #0a1430);
+  --soft: light-dark(#e6eefc, #16244a);
+}
+
+:root[data-palette="plum"] {
+  --bg: light-dark(#fdfcff, #130f1a);
+  --panel: light-dark(#f6f3fa, #1b1524);
+  --panel2: light-dark(#ece6f4, #241c31);
+  --ink: light-dark(#1b1622, #ece6f3);
+  --mute: light-dark(#665d73, #a69cb5);
+  --rule: light-dark(#e2dbea, #32283f);
+  --acc: light-dark(#6b3fa0, #c3a1f0);
+  --accink: light-dark(#ffffff, #1d0f30);
+  --soft: light-dark(#efe7f8, #2c1f40);
+}
+
+:root[data-palette="forest"] {
+  --bg: light-dark(#fcfdfa, #0e140f);
+  --panel: light-dark(#f2f5ef, #141c15);
+  --panel2: light-dark(#e6ebe1, #1b261c);
+  --ink: light-dark(#161a14, #e3eadf);
+  --mute: light-dark(#5b6556, #9aa894);
+  --rule: light-dark(#dbe1d5, #26332a);
+  --acc: light-dark(#2f6b2f, #8fcf86);
+  --accink: light-dark(#ffffff, #0d240d);
+  --soft: light-dark(#e5f0e1, #1a2e1b);
+}
+
+:root[data-palette="sunset"] {
+  --bg: light-dark(#fffcf9, #17110d);
+  --panel: light-dark(#fbf3ec, #1f1712);
+  --panel2: light-dark(#f4e7dc, #2a1f18);
+  --ink: light-dark(#22170f, #f2e7de);
+  --mute: light-dark(#6e5d50, #b3a08f);
+  --rule: light-dark(#eddccd, #3a2a20);
+  --acc: light-dark(#b93d0b, #ff9a62);
+  --accink: light-dark(#ffffff, #2b1205);
+  --soft: light-dark(#fde9dc, #3a2014);
+}
+
+:root[data-palette="rose"] {
+  --bg: light-dark(#fffbfc, #170d11);
+  --panel: light-dark(#fbf1f4, #211318);
+  --panel2: light-dark(#f4e2e8, #2c1a21);
+  --ink: light-dark(#24141a, #f3e4ea);
+  --mute: light-dark(#735a64, #b89aa6);
+  --rule: light-dark(#eed8df, #3b2530);
+  --acc: light-dark(#b4235a, #f48fb5);
+  --accink: light-dark(#ffffff, #2e0a19);
+  --soft: light-dark(#fbe4ec, #3d1828);
+}
+
+:root[data-palette="graphite"] {
+  --bg: light-dark(#ffffff, #0f0f10);
+  --panel: light-dark(#f5f5f4, #171718);
+  --panel2: light-dark(#ebebea, #212123);
+  --ink: light-dark(#151515, #ececec);
+  --mute: light-dark(#5e5e5e, #a0a0a0);
+  --rule: light-dark(#dedede, #2c2c2e);
+  --acc: light-dark(#1d1d1f, #f0f0f0);
+  --accink: light-dark(#ffffff, #111111);
+  --soft: light-dark(#ededed, #262628);
+}
+
+:root[data-font="modern"] {
+  --hf: "Bricolage Grotesque", system-ui, sans-serif;
+  --bf: Figtree, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --hw: 700;
+}
+:root[data-font="modern"] h1,
+:root[data-font="modern"] h2,
+:root[data-font="modern"] h3 {
+  letter-spacing: -0.02em;
+}
+
+:root[data-font="friendly"] {
+  --hf: Fredoka, "Nunito", system-ui, sans-serif;
+  --bf: Nunito, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --hw: 600;
+}
+
+:root[data-shape="round"] {
+  --r: 999px;
+  --rl: 24px;
+}
+:root[data-shape="sharp"] {
+  --r: 3px;
+  --rl: 4px;
+}
+:root[data-shape="round"] input,
+:root[data-shape="round"] select,
+:root[data-shape="round"] textarea {
+  border-radius: 14px;
+}
+:root[data-shape="sharp"] * {
+  border-radius: min(3px, var(--keep, 3px));
+}
+:root[data-shape="sharp"] .dot,
+:root[data-shape="sharp"] .dbadge,
+:root[data-shape="sharp"] .fab,
+:root[data-shape="sharp"] input[type="radio"] {
+  border-radius: 50%;
+}
+
+/* Privacy blur mode: softly masks monetary figures when viewing in public */
+:root[data-privacy="blur"] .mv,
+:root[data-privacy="blur"] .big,
+:root[data-privacy="blur"] .fig b,
+:root[data-privacy="blur"] .env header .amt,
+:root[data-privacy="blur"] .env footer span:last-child,
+:root[data-privacy="blur"] .dptot,
+:root[data-privacy="blur"] .damt,
+:root[data-privacy="blur"] .eb,
+:root[data-privacy="blur"] .ab,
+:root[data-privacy="blur"] .num,
+:root[data-privacy="blur"] .cval b,
+:root[data-privacy="blur"] .brow small,
+:root[data-privacy="blur"] .dcard dd,
+:root[data-privacy="blur"] .fav b,
+:root[data-privacy="blur"] .ev b,
+:root[data-privacy="blur"] .chip,
+:root[data-privacy="blur"] .legend .mute,
+:root[data-privacy="blur"] .chart-readout b,
+:root[data-privacy="blur"] #sub {
+  filter: blur(7px);
+  user-select: none;
+  transition: filter 0.18s ease;
+}
