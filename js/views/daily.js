@@ -1,7 +1,7 @@
-/* Hub 2: Daily Spending Calendar, heatmap, day panel with inline math Quick-Add, receipts */
+/* Hub 2: Daily Spending Calendar, search & receipt filter, heatmap, day panel with inline math Quick-Add, receipts */
 import {
-  addM, cap, dfmt, dim, ds, esc, fDate, fm, fm0, getLang, getToday, getTodayStr,
-  kLabel, kp, kShort, L, pd, plural, r2, rcN, sDate, wdShort, wk0,
+  addM, cap, dayN, dfmt, dim, ds, esc, fDate, fm, fm0, getLang, getToday, getTodayStr,
+  kLabel, kp, kShort, L, lDate, pd, plural, pluralWord, r2, rcN, sDate, wdShort, wk0,
 } from '../i18n.js';
 import {
   actv, catColor, dailyMap, dailyStatus, dcName, dcOf, getMonth, limitState, lineName, linkSid, planned,
@@ -16,7 +16,31 @@ export const DailyUI = {
   calCat: '',
   qaCat: null,
   qaRc: [],
+  q: '',
+  onlyRc: false,
+  searchAll: false,
 };
+
+function searchMatches(S, cur, lang) {
+  const q = DailyUI.q.trim().toLowerCase();
+  const keys = DailyUI.searchAll ? Object.keys(S.months).sort().reverse() : [cur];
+  const out = [];
+  for (const k of keys) {
+    const list = S.months[k]?.daily || [];
+    for (const x of list) {
+      if (DailyUI.calCat && x.cat !== DailyUI.calCat) continue;
+      if (DailyUI.onlyRc && !(x.rc && x.rc.length)) continue;
+      if (q) {
+        const dc = dcOf(S, x.cat);
+        const hay = `${x.note || ''} ${dcName(dc, lang)} ${x.date} ${x.amt} ${fm(x.amt)}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      out.push({ k, x });
+    }
+  }
+  out.sort((a, b) => b.x.date.localeCompare(a.x.date));
+  return out;
+}
 
 export function vDaily() {
   const S = Store.S;
@@ -60,10 +84,10 @@ export function vDaily() {
   const pct = st.plan > 0 ? Math.min(100, (st.spent / st.plan) * 100) : 0;
 
   const budgetFig = st.lines.length
-    ? `<div class="fig"><b class="${st.left < 0 ? 'bad' : ''}">${fm(Math.abs(st.left))}</b><span>${st.left < 0 ? L('over the daily budget', 'por encima del presupuesto') : L(`left of ${fm(st.plan)}`, `disponible de ${fm(st.plan)}`)}</span><div class="mini"><i style="width:${pct}%;${st.left < 0 ? 'background:var(--bad)' : ''}"></i></div></div>`
+    ? `<div class="fig"><b class="${st.left < 0 ? 'bad' : ''}">${fm(Math.abs(st.left))}</b><span>${st.left < 0 ? L('over the daily budget', 'por encima del presupuesto') : L('left of {amt}', 'disponible de {amt}', { amt: `<span class="mv">${fm(st.plan)}</span>` })}</span><div class="mini"><i style="width:${pct}%;${st.left < 0 ? 'background:var(--bad)' : ''}"></i></div></div>`
     : `<div class="fig"><b>—</b><span>${L('No daily budget yet', 'Sin presupuesto diario')} · <button class="link" data-act="settings-daily" style="color:var(--acc)">${L('Set one', 'Fijar')}</button></span></div>`;
   const paceFig = st.perDay
-    ? `<div class="fig"><b>${fm(st.perDay)}</b><span>${L(`a day for the next ${st.daysLeft} day${st.daysLeft > 1 ? 's' : ''}`, `al día durante ${st.daysLeft} día${st.daysLeft > 1 ? 's' : ''} más`)}</span></div>`
+    ? `<div class="fig"><b>${fm(st.perDay)}</b><span>${L('a day for the next {days}', 'al día durante {days} más', { days: dayN(st.daysLeft) })}</span></div>`
     : `<div class="fig"><b>${fm(avg)}</b><span>${L('Average per day', 'Promedio por día')}</span></div>`;
 
   const sd = D.byDay[DailyUI.selDay];
@@ -97,6 +121,26 @@ export function vDaily() {
     </form>
   </aside>`;
 
+  const hasSearch = Boolean(DailyUI.q.trim() || DailyUI.onlyRc || DailyUI.searchAll);
+  let searchBox = '';
+  if (hasSearch) {
+    const found = searchMatches(S, cur, lang);
+    const sum = r2(found.reduce((s, r) => s + (+r.x.amt || 0), 0));
+    searchBox = `<section class="dsearch-res">
+      <div class="ftitle">
+        <h3>${L('Matching expenses', 'Gastos encontrados')} <span class="mute">${found.length} · <span class="mv">${fm(sum)}</span>${DailyUI.searchAll ? ` · ${L('All months', 'Todos los meses')}` : ''}</span></h3>
+        <button class="link" data-act="dclear" style="color:var(--acc)">${L('Clear filters', 'Quitar filtros')}</button>
+      </div>
+      ${found.length
+        ? `<ul class="dentries">${found.slice(0, 60).map(({ k, x }) => {
+          const dc = dcOf(S, x.cat);
+          const dateLabel = k === cur ? sDate(pd(x.date)) : lDate(pd(x.date));
+          return `<li><span class="dbadge" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><div><b>${esc(x.note || dcName(dc, lang))}</b><span class="dsearch-meta"><button class="link" data-act="djump" data-id="${esc(x.date)}" style="font-weight:500">${esc(dateLabel)}</button> · ${esc(dcName(dc, lang))}${x.rc && x.rc.length ? ` <button class="rcchip" data-act="rcv" data-id="${esc(x.id)}" aria-label="${L('View', 'Ver')} ${rcN(x.rc.length)}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>` : ''}</span></div><span class="num">${fm(x.amt)}</span><button class="iconb" data-act="dedit" data-id="${esc(x.id)}" aria-label="${L('Edit', 'Editar')}">${editIcon}</button><button class="iconb" data-act="ddel" data-id="${esc(x.id)}" aria-label="${L('Delete', 'Eliminar')}">×</button></li>`;
+        }).join('')}</ul>${found.length > 60 ? `<p class="mute" style="font-size:13px;margin:8px 0 0">${L('Showing the 60 most recent.', 'Mostrando los 60 más recientes.')}</p>` : ''}`
+        : `<p class="mute" style="margin:8px 0 0">${L('No daily expenses match that search.', 'Ningún gasto diario coincide con esa búsqueda.')}</p>`}
+    </section>`;
+  }
+
   const P = dailyMap(S, addM(cur, -1), Store.memo);
   const cats = Object.entries(D.byCat).sort((a, b) => b[1].sum - a[1].sum);
   for (const dc of S.settings.dcats) if (+dc.limit > 0 && !D.byCat[dc.id]) cats.push([dc.id, { sum: 0, n: 0 }]);
@@ -115,7 +159,7 @@ export function vDaily() {
     ? `<div class="dlines">${st.lines.map((e) => { const p = planned(S, e, cur, Store.memo); const a = actv(S, e, cur, Store.memo) || 0; const o = a > p + 0.004; return `<div class="brow"><span>${esc(e.name)}</span><div class="track"><i style="width:${p ? Math.min(100, (a / p) * 100) : 0}%;background:${o ? 'var(--bad)' : catColor(S, e.cat)}"></i></div><small>${fm(a)} ${L('of', 'de')} ${fm(p)}${o ? ` · <span class="bad">${L('over', 'de más')}</span>` : ''}</small></div>`; }).join('')}</div>`
     : '';
 
-  const filtered = DailyUI.calCat
+  const filtered = DailyUI.calCat && !hasSearch
     ? (() => {
       const list = (getMonth(S, cur).daily || []).filter((x) => x.cat === DailyUI.calCat).sort((a, b) => b.date.localeCompare(a.date));
       const dc = dcOf(S, DailyUI.calCat);
@@ -124,9 +168,17 @@ export function vDaily() {
     : '';
 
   return `<div class="secthead"><h2>${L('Daily spending', 'Gastos diarios')} · ${kLabel(cur)}</h2><div class="row"><button class="fchip" data-act="heat" aria-pressed="${heat}">${L('Heatmap', 'Mapa de calor')}</button><button class="btn primary" data-act="quick-add">${L('+ Add expense', '+ Añadir gasto')}</button></div></div>
-    <div class="figs dstats rise"><div class="fig"><b>${fm(D.total)}</b><span>${L(`spent · ${D.n} entr${D.n === 1 ? 'y' : 'ies'}`, `gastado · ${D.n} gasto${D.n === 1 ? '' : 's'}`)}</span></div>${budgetFig}${paceFig}<div class="fig"><b>${big ? fm(big[1].sum) : '—'}</b><span>${big ? L('Biggest day', 'Día de más gasto') + ' · ' + sDate(pd(big[0])) : L('Biggest day', 'Día de más gasto')}</span></div></div>
-    ${D.loose > 0.004 ? `<p class="xnote">${L(`${fm(D.loose)} this month isn’t counted toward any budget line, so it isn’t in your planned vs. spent numbers.`, `${fm(D.loose)} de este mes no cuentan para ninguna partida, así que no aparecen en previsto vs. gastado.`)} <button class="link" data-act="settings-daily" style="color:var(--acc)">${L('Choose where daily expenses count', 'Elegir dónde cuentan los gastos diarios')}</button></p>` : ''}
+    <div class="figs dstats rise"><div class="fig"><b>${fm(D.total)}</b><span>${L('spent · {n} {word}', 'gastado · {n} {word}', { n: D.n, word: pluralWord(D.n, 'entry') })}</span></div>${budgetFig}${paceFig}<div class="fig"><b>${big ? fm(big[1].sum) : '—'}</b><span>${big ? L('Biggest day', 'Día de más gasto') + ' · ' + sDate(pd(big[0])) : L('Biggest day', 'Día de más gasto')}</span></div></div>
+    ${D.loose > 0.004 ? `<p class="xnote">${L('{amt} this month isn’t counted toward any budget line, so it isn’t in your planned vs. spent numbers.', '{amt} de este mes no cuentan para ninguna partida, así que no aparecen en previsto vs. gastado.', { amt: fm(D.loose) })} <button class="link" data-act="settings-daily" style="color:var(--acc)">${L('Choose where daily expenses count', 'Elegir dónde cuentan los gastos diarios')}</button></p>` : ''}
     ${limitBox(cur)}
+    <div class="filters">
+      <input type="search" data-dsearch="1" value="${esc(DailyUI.q)}" placeholder="${L('Search notes, categories, amounts…', 'Buscar notas, categorías, montos…')}" aria-label="${L('Search daily expenses', 'Buscar gastos diarios')}">
+      <div class="fchips" role="group">
+        <button class="fchip" data-act="donlyrc" aria-pressed="${DailyUI.onlyRc}">🧾 ${L('Has receipt', 'Con recibo')}</button>
+        <button class="fchip" data-act="dsearchall" aria-pressed="${DailyUI.searchAll}">${L('All months', 'Todos los meses')}</button>
+      </div>
+    </div>
+    ${searchBox}
     <div class="dlay"><div><div class="dcal${DailyUI.calCat ? ' filtering' : ''}">${cells}</div>${DailyUI.calCat ? `<p class="mute" style="font-size:13px;margin:8px 0 0">${L('Showing only', 'Mostrando solo')} ${esc(dcName(dcOf(S, DailyUI.calCat), lang))}. <button class="link" data-act="dfilter" data-id="" style="color:var(--acc)">${L('Show all', 'Ver todo')}</button></p>` : ''}</div>${panel}</div>
     <section class="sect"><div class="secthead"><h2>${L('Where the money goes', 'A dónde va el dinero')}</h2><div class="row"><button class="btn small" data-act="settings-daily">${L('Limits & favorites', 'Límites y favoritos')}</button><span class="mute">${P.total ? `vs. ${kShort(addM(cur, -1))}: ${fm(P.total)}` : ''}</span></div></div>
       ${cats.length ? `<div class="cstack" role="img" aria-label="${L('Share of daily spending by category', 'Reparto del gasto diario por categoría')}">${stack}</div><div class="crows">${crow}</div><p class="mute" style="font-size:13px">${L('Tap a category to see only its days and entries. ▲▼ compares with last month.', 'Toca una categoría para ver solo sus días y gastos. ▲▼ compara con el mes pasado.')}</p>` : `<p class="emptyline">${L('Nothing logged this month yet. Pick a day and add what you spent.', 'Aún no hay nada este mes. Elige un día y añade lo que gastaste.')}</p>`}

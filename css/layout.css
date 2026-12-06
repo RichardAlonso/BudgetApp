@@ -4,6 +4,7 @@
   color: var(--accink);
   padding-top: 16px;
   position: relative;
+  z-index: 40;
   isolation: isolate;
 }
 .top::before {

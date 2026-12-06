@@ -1,11 +1,11 @@
 /* Hub 3: Plan — Sub-tabs: Expenses · Income · Paychecks */
 import {
-  addM, catOpt, esc, fm, fqInc, kLabel, kp, kShort, L, lDate, mName, ord, pd, plural,
+  addM, catOpt, ds, esc, fm, fqInc, kLabel, kp, kShort, L, lDate, mName, moN, ord, pd, plural,
   r2, rcN, sDate, shortF, tc, wkday,
 } from '../i18n.js';
 import {
   asgOf, catColor, dailyLines, debtStart, ensureMonth, extraChecks, fund, fundStart,
-  goalProgress, hasData, nEntries, occ, pcName, planned, totals,
+  goalProgress, hasData, isOccurrencePaid, nEntries, occ, pcName, planned, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { editIcon, emptyCard, lateBox } from './home.js';
@@ -40,7 +40,7 @@ function matches(it, T) {
 }
 
 function lateTip(L_, e) {
-  return `<div class="latetip">${L(`Due ${sDate(L_.due)}, but the ${sDate(L_.pc.t)} paycheck comes after that.`, `Vence el ${sDate(L_.due)}, pero el cobro del ${sDate(L_.pc.t)} llega después.`)} ${L_.hasEarlier ? L('Move it to an earlier paycheck.', 'Pásalo a un cobro anterior.') : e.freq === 'monthly' ? L('No paycheck lands before it this month. Edit the bill and turn on “Pay this from last month’s paychecks”.', 'No hay cobros antes este mes. Edita el pago y activa “Pagarlo con los ingresos del mes anterior”.') : L('Move it to an earlier paycheck if you can.', 'Pásalo a un cobro anterior si puedes.')}</div>`;
+  return `<div class="latetip">${L('Due {due}, but the {pc} paycheck comes after that.', 'Vence el {due}, pero el cobro del {pc} llega después.', { due: sDate(L_.due), pc: sDate(L_.pc.t) })} ${L_.hasEarlier ? L('Move it to an earlier paycheck.', 'Pásalo a un cobro anterior.') : e.freq === 'monthly' ? L('No paycheck lands before it this month. Edit the bill and turn on “Pay this from last month’s paychecks”.', 'No hay cobros antes este mes. Edita el pago y activa “Pagarlo con los ingresos del mes anterior”.') : L('Move it to an earlier paycheck if you can.', 'Pásalo a un cobro anterior si puedes.')}</div>`;
 }
 
 function expRow(it, T) {
@@ -51,10 +51,15 @@ function expRow(it, T) {
   const a = it.act;
   const g = asgOf(T.m, it.key, T.keys);
   const Lt = T.late.find((x) => x.it === it)?.l;
-  const fl = e.freq === 'every_n_months' ? L(`Every ${e.term} months`, `Cada ${e.term} meses`) : shortF()[e.freq];
+  const fl = e.freq === 'every_n_months' ? L('Every {n} months', 'Cada {n} meses', { n: e.term }) : shortF()[e.freq];
 
   let extra = '';
   let due = '';
+  const validDates = it.dates.filter((x) => x != null);
+  const paidOccCount = !it.virtual && validDates.length > 1 && !e.paid
+    ? validDates.filter((d) => isOccurrencePaid(e, ds(d))).length
+    : 0;
+
   if (it.virtual) due = it.dates[0] ? lDate(it.dates[0]) : kShort(it.nk);
   else if (e.freq === 'every_n_months') {
     const f = fund(e, k);
@@ -65,14 +70,13 @@ function expRow(it, T) {
         const after = r2(B + p);
         const base = r2(f.total / f.term);
         const cu = p > base + 0.5;
-        extra = `<div class="prog"><div class="track"><i style="width:${Math.min(100, (after / Math.max(f.total, 0.01)) * 100)}%;background:${catColor(S, e.cat)}"></i></div><small>${f.left === 0 ? `<b class="warn">${L('Due this month.', 'Vence este mes.')}</b> ${L(`Pay ${fm(f.total)} from the fund.`, `Paga ${fm(f.total)} del fondo.`)} ` : ''}${L('Fund has', 'El fondo tiene')} ${fm(B)}${p > 0 ? L(`, ${fm(after)} after this month`, `, ${fm(after)} tras este mes`) : ''} ${L('of', 'de')} ${fm(f.total)}${f.left > 0 ? L(` · ${f.left} month${f.left > 1 ? 's' : ''} to go`, ` · faltan ${f.left} mes${f.left > 1 ? 'es' : ''}`) : ''}${cu ? ` · <b class="warn">${L('catching up', 'poniéndose al día')}</b>, ${L('normally', 'normalmente')} ${fm(base)}/${L('mo', 'mes')}` : after >= f.total - 0.005 ? ` · <span class="ok">${L('fully funded', 'totalmente cubierto')}</span>` : ''}</small></div>`;
+        extra = `<div class="prog"><div class="track"><i style="width:${Math.min(100, (after / Math.max(f.total, 0.01)) * 100)}%;background:${catColor(S, e.cat)}"></i></div><small>${f.left === 0 ? `<b class="warn">${L('Due this month.', 'Vence este mes.')}</b> ${L('Pay {amt} from the fund.', 'Paga {amt} del fondo.', { amt: fm(f.total) })} ` : ''}${L('Fund has', 'El fondo tiene')} ${fm(B)}${p > 0 ? L(', {amt} after this month', ', {amt} tras este mes', { amt: fm(after) }) : ''} ${L('of', 'de')} ${fm(f.total)}${f.left > 0 ? L(' · {m} to go', ' · faltan {m}', { m: moN(f.left) }) : ''}${cu ? ` · <b class="warn">${L('catching up', 'poniéndose al día')}</b>, ${L('normally', 'normalmente')} ${fm(base)}/${L('mo', 'mes')}` : after >= f.total - 0.005 ? ` · <span class="ok">${L('fully funded', 'totalmente cubierto')}</span>` : ''}</small></div>`;
       } else {
-        extra = `<div class="prog"><div class="track"><i style="width:${(f.step / f.term) * 100}%;background:${catColor(S, e.cat)}"></i></div><small>${f.left === 0 ? `<b class="warn">${L('Due this month.', 'Vence este mes.')}</b> ${L('Pay it from the fund.', 'Págalo del fondo.')} ` : ''}${L(`Month ${f.step} of ${f.term}`, `Mes ${f.step} de ${f.term}`)} · ${fm(f.saved)} ${L('of', 'de')} ${fm(f.total)} ${L('set aside', 'apartado')}</small></div>`;
+        extra = `<div class="prog"><div class="track"><i style="width:${(f.step / f.term) * 100}%;background:${catColor(S, e.cat)}"></i></div><small>${f.left === 0 ? `<b class="warn">${L('Due this month.', 'Vence este mes.')}</b> ${L('Pay it from the fund.', 'Págalo del fondo.')} ` : ''}${L('Month {step} of {term}', 'Mes {step} de {term}', { step: f.step, term: f.term })} · ${fm(f.saved)} ${L('of', 'de')} ${fm(f.total)} ${L('set aside', 'apartado')}</small></div>`;
       }
     }
   } else {
-    const d = it.dates.filter((x) => x != null);
-    due = d.length ? d.map(sDate).join(', ') : '<span class="mute">—</span>';
+    due = validDates.length ? validDates.map(sDate).join(', ') : '<span class="mute">—</span>';
   }
 
   if (!it.virtual && e.goalTarget > 0) {
@@ -80,7 +84,7 @@ function expRow(it, T) {
     const pct = Math.min(100, (gp / e.goalTarget) * 100);
     const rest = e.goalTarget - gp;
     const mo = p > 0 && rest > 0 ? Math.ceil(rest / p) : 0;
-    extra += `<div class="prog"><div class="track"><i style="width:${pct}%;background:${catColor(S, e.cat)}"></i></div><small>${fm(gp)} ${L('of', 'de')} ${fm(e.goalTarget)} ${L('goal', 'meta')} · ${Math.round(pct)}%${rest <= 0 ? ` · <span class="ok">${L('reached', 'lograda')}</span>` : mo ? L(` · about ${mo} more month${mo > 1 ? 's' : ''} at this rate`, ` · unos ${mo} mes${mo > 1 ? 'es' : ''} más a este ritmo`) : ''}</small></div>`;
+    extra += `<div class="prog"><div class="track"><i style="width:${pct}%;background:${catColor(S, e.cat)}"></i></div><small>${fm(gp)} ${L('of', 'de')} ${fm(e.goalTarget)} ${L('goal', 'meta')} · ${Math.round(pct)}%${rest <= 0 ? ` · <span class="ok">${L('reached', 'lograda')}</span>` : mo ? L(' · about {m} more at this rate', ' · unos {m} más a este ritmo', { m: moN(mo) }) : ''}</small></div>`;
   }
   if (!it.virtual && e.debtBal != null) {
     extra += `<div class="mute" style="font-size:13px;margin-top:6px">${L('Owe', 'Debes')} ${fm(debtStart(S, e, k, Store.memo))} · ${+e.debtApr || 0}% ${L('APR', 'TAE')} · <button class="link" data-tab="forecast" data-sub="debts" style="font-weight:500;color:var(--acc)">${L('payoff plan', 'plan de pago')}</button></div>`;
@@ -111,14 +115,14 @@ function expRow(it, T) {
   const isD = !it.virtual && dailyLines(S, k).includes(e);
   const badges = it.virtual
     ? `<span class="badge acc">${L('Set aside now', 'Apartar ahora')}</span>`
-    : `${isD ? `<span class="badge acc">📅 ${L('Daily', 'Diario')}</span>` : ''}${e.recurring ? `<span class="badge acc">${L('Recurring', 'Recurrente')}</span>` : ''}<span class="badge">${esc(fl)}</span>${['twice_monthly', 'biweekly', 'weekly'].includes(e.freq) ? `<span class="badge">${fm(e.amount)} ${L('each', 'c/u')}</span>` : ''}${it.covered ? `<span class="badge">${L('Paid from last month', 'Pagado del mes anterior')}</span>` : ''}${(e.tags || []).map((t) => `<span class="badge tag"><i class="dot" style="background:${catColor(S, t)}"></i>${esc(tc(t))}</span>`).join('')}`;
+    : `${isD ? `<span class="badge acc">📅 ${L('Daily', 'Diario')}</span>` : ''}${e.recurring ? `<span class="badge acc">${L('Recurring', 'Recurrente')}</span>` : ''}<span class="badge">${esc(fl)}</span>${['twice_monthly', 'biweekly', 'weekly'].includes(e.freq) ? `<span class="badge">${fm(e.amount)} ${L('each', 'c/u')}</span>` : ''}${paidOccCount ? `<span class="badge acc">${paidOccCount}/${validDates.length} ${L('paid', 'pagado')}</span>` : ''}${it.covered ? `<span class="badge">${L('Paid from last month', 'Pagado del mes anterior')}</span>` : ''}${(e.tags || []).map((t) => `<span class="badge tag"><i class="dot" style="background:${catColor(S, t)}"></i>${esc(tc(t))}</span>`).join('')}`;
   const ne = it.virtual ? 0 : nEntries(S, e, k, Store.memo);
 
   return `<tr${it.virtual ? ' class="virt"' : ''}>
     <td><div class="nm">${name}${it.virtual ? '' : `<button class="editb" data-act="edit-exp" data-id="${esc(e.sid)}" aria-label="${L('Edit', 'Editar')} ${esc(e.name)}">${editIcon}${L('Edit', 'Editar')}</button>`}</div><div class="badges">${badges}</div>${extra}${!it.virtual && e.rc && e.rc.length ? `<button class="rcchip" data-act="rcb" data-id="${esc(e.sid)}">🧾 ${rcN(e.rc.length)}</button>` : ''}${!it.virtual && e.notes ? `<div class="mute" style="font-size:13px;margin-top:4px">${esc(e.notes)}</div>` : ''}</td>
     <td>${due}</td>
     <td class="num">${it.covered ? `<span class="mute">${fm(cmp)}</span><div class="mute" style="font-size:12px">${L('from last month', 'del mes anterior')}</div>` : fm(p)}</td>
-    <td class="num">${it.virtual ? '<span class="mute">—</span>' : ne ? `<button class="cell logbtn${a > cmp + 0.004 ? ' over' : ''}" data-act="log" data-id="${esc(e.sid)}" aria-label="${L('Spending log for', 'Registro de')} ${esc(e.name)}">${fm(a)}<small>${ne} ${plural(ne, 'entry', 'entries', 'gasto', 'gastos')}</small></button>` : `<input class="cell${a != null && a > cmp + 0.004 ? ' over' : ''}" type="number" step="0.01" min="0" inputmode="decimal" data-actual="${esc(e.sid)}" value="${a == null ? '' : a}" placeholder="—" aria-label="${L('Actual spent on', 'Gastado real en')} ${esc(e.name)}"><button class="link logl" data-act="log" data-id="${esc(e.sid)}">${L('+ Log purchases', '+ Registrar compras')}</button>`}</td>
+    <td class="num">${it.virtual ? '<span class="mute">—</span>' : ne ? `<button class="cell logbtn${a > cmp + 0.004 ? ' over' : ''}" data-act="log" data-id="${esc(e.sid)}" aria-label="${L('Spending log for', 'Registro de')} ${esc(e.name)}">${fm(a)}<small>${ne} ${plural(ne, 'entry', 'entries', 'gasto', 'gastos')}</small></button>` : `<input class="cell${a != null && a > cmp + 0.004 ? ' over' : ''}" type="text" inputmode="decimal" data-actual="${esc(e.sid)}" value="${a == null ? '' : a}" placeholder="—" aria-label="${L('Actual spent on', 'Gastado real en')} ${esc(e.name)}"><button class="link logl" data-act="log" data-id="${esc(e.sid)}">${L('+ Log purchases', '+ Registrar compras')}</button>`}</td>
     <td class="num">${diff}</td>
     <td>${it.covered ? chips : `<button class="chips" data-act="assign" data-id="${esc(it.key)}" aria-label="${L('Choose paychecks for', 'Elegir cobros para')} ${esc(itName(it))}">${chips}</button>`}</td>
     <td>${it.virtual ? '' : `<input type="checkbox" data-paid="${esc(e.sid)}"${e.paid ? ' checked' : ''} aria-label="${esc(e.name)} ${L('paid', 'pagado')}">`}</td>
@@ -139,7 +143,7 @@ function vExpenses(T) {
     const v = T.byCat[c];
     if (!its.length && (active || T.its.some((x) => (x.e.tags || []).includes(c)))) return '';
     const head = `<div class="cathead"><h2><i class="dot" style="background:${catColor(S, c)}"></i>${esc(tc(c))}</h2>${v ? `<span class="mute">${L('Planned', 'Previsto')} ${fm(v.plan)} · ${L('Spent', 'Gastado')} ${fm(v.act)}</span>` : ''}<span class="sp"></span><button class="btn small" data-act="add-exp" data-cat="${esc(c)}">+ ${L('Add to', 'Añadir a')} ${esc(tc(c))}</button></div>`;
-    if (!its.length) return `<section class="cat">${head}<p class="emptyline">${L(`Nothing in ${esc(tc(c))} yet.`, `Aún no hay nada en ${esc(tc(c))}.`)}</p></section>`;
+    if (!its.length) return `<section class="cat">${head}<p class="emptyline">${L('Nothing in {cat} yet.', 'Aún no hay nada en {cat}.', { cat: esc(tc(c)) })}</p></section>`;
     return `<section class="cat">${head}<table class="stack"><thead><tr><th>${H[0]}</th><th>${H[1]}</th><th class="num">${H[2]}</th><th class="num">${H[3]}</th><th class="num">${H[4]}</th><th>${H[5]}</th><th>${H[6]}</th></tr></thead><tbody>${its.map((it) => expRow(it, T)).join('')}</tbody></table></section>`;
   }).join('');
 
@@ -148,16 +152,16 @@ function vExpenses(T) {
     <p class="mute" style="margin:0;font-size:14px">${L('Type what you spent in Actual, log itemized purchases with receipts, or log daily spending in Daily. Tap “Paid from” to assign a paycheck.', 'Escribe lo que gastaste en Real, registra compras con recibos o añade gastos diarios en Diario. Toca “Pagado con” para asignar un cobro.')}</p>
     ${lateBox(T)}
     <div class="filters"><input type="search" data-search="1" value="${esc(PlanUI.q)}" placeholder="${L('Search expenses', 'Buscar gastos')}" aria-label="${L('Search expenses', 'Buscar gastos')}"><select data-fcat="1" aria-label="${L('Filter by category', 'Filtrar por categoría')}"><option value="">${L('Any category', 'Cualquier categoría')}</option>${S.settings.categories.map((c) => catOpt(c, PlanUI.fcat)).join('')}</select><div class="fchips" role="group">${Object.entries(filts()).map(([k, l]) => `<button class="fchip" data-filt="${k}" aria-pressed="${PlanUI.filt === k}">${l}</button>`).join('')}</div></div>
-    ${active ? `<p class="mute" style="font-size:14px;margin:10px 0 0">${L(`Showing ${shown.length} of ${T.its.length}`, `Mostrando ${shown.length} de ${T.its.length}`)} · <button class="link" data-filt="clear" style="color:var(--acc)">${L('Clear filters', 'Quitar filtros')}</button></p>` : ''}
+    ${active ? `<p class="mute" style="font-size:14px;margin:10px 0 0">${L('Showing {shown} of {total}', 'Mostrando {shown} de {total}', { shown: shown.length, total: T.its.length })} · <button class="link" data-filt="clear" style="color:var(--acc)">${L('Clear filters', 'Quitar filtros')}</button></p>` : ''}
     ${active && !shown.length ? `<p class="emptyline" style="margin-top:20px">${L('Nothing matches. Try another search or filter.', 'No hay coincidencias. Prueba otra búsqueda o filtro.')}</p>` : secs}`;
 }
 
 function incSched(i) {
   switch (i.freq) {
-    case 'biweekly': return pd(i.date) ? L(`Every other ${wkday(pd(i.date))} from ${lDate(pd(i.date))}`, `Cada dos ${wkday(pd(i.date))} desde el ${lDate(pd(i.date))}`) : fqInc().biweekly;
-    case 'weekly': return pd(i.date) ? L(`Every ${wkday(pd(i.date))} from ${lDate(pd(i.date))}`, `Cada ${wkday(pd(i.date))} desde el ${lDate(pd(i.date))}`) : fqInc().weekly;
-    case 'twice_monthly': return L(`The ${ord(i.day1 || 1)} and ${ord(i.day2 || 15)}`, `Los días ${i.day1 || 1} y ${i.day2 || 15}`);
-    case 'monthly': return L(`Monthly on the ${ord(i.day1 || 1)}`, `Cada mes, el día ${i.day1 || 1}`);
+    case 'biweekly': return pd(i.date) ? L('Every other {day} from {date}', 'Cada dos {day} desde el {date}', { day: wkday(pd(i.date)), date: lDate(pd(i.date)) }) : fqInc().biweekly;
+    case 'weekly': return pd(i.date) ? L('Every {day} from {date}', 'Cada {day} desde el {date}', { day: wkday(pd(i.date)), date: lDate(pd(i.date)) }) : fqInc().weekly;
+    case 'twice_monthly': return L('The {d1} and {d2}', 'Los días {d1} y {d2}', { d1: ord(i.day1 || 1), d2: ord(i.day2 || 15) });
+    case 'monthly': return L('Monthly on the {d}', 'Cada mes, el día {d}', { d: ord(i.day1 || 1) });
     case 'one_time': return pd(i.date) ? L('One-time', 'Única vez') + ` · ${lDate(pd(i.date))}` : L('One-time', 'Única vez');
   }
   return '';
@@ -182,7 +186,7 @@ function vIncome(T) {
       ${src ? `<table class="stack"><thead><tr><th>${L('Source', 'Fuente')}</th><th>${L('Schedule', 'Calendario')}</th><th class="num">${L('Per paycheck', 'Por cobro')}</th><th class="num">${L('This month', 'Este mes')}</th></tr></thead><tbody>${src}</tbody></table>` : `<p class="emptyline">${L('No income yet. Add your job, side income or anything else that pays you.', 'Aún no hay ingresos. Añade tu trabajo, ingresos extra o cualquier cosa que te pague.')}</p>`}
       <p class="mute" style="font-size:13px">${L('Enter take-home pay, after taxes and deductions.', 'Escribe lo que cobras neto, después de impuestos y descuentos.')}</p>
     </section>
-    ${m.incomes.some((i) => i.recurring && (i.freq === 'biweekly' || i.freq === 'weekly')) ? `<section class="sect"><div class="secthead"><h2>${L('Extra paychecks in the next 12 months', 'Cobros extra en los próximos 12 meses')}</h2></div>${xs.length ? `<ul class="dated">${xs.map((x) => `<li><span class="mute">${esc(kShort(x.x))}</span><span>${L(`${esc(x.i.name)} pays ${x.c} times`, `${esc(x.i.name)} paga ${x.c} veces`)}</span><span class="num ok">+${fm(x.extra)}</span></li>`).join('')}</ul><p class="mute" style="font-size:14px">${L('Every-2-weeks pay lands 3 times in two months a year. Budget your bills on 2 paychecks and give the extra one a job ahead of time.', 'Si cobras cada 2 semanas, dos meses al año cobras 3 veces. Planea tus pagos con 2 cobros y dale un destino al extra con tiempo.')}</p>` : `<p class="mute">${L('No months with extra paychecks coming up.', 'No hay meses con cobros extra próximamente.')}</p>`}</section>` : ''}
+    ${m.incomes.some((i) => i.recurring && (i.freq === 'biweekly' || i.freq === 'weekly')) ? `<section class="sect"><div class="secthead"><h2>${L('Extra paychecks in the next 12 months', 'Cobros extra en los próximos 12 meses')}</h2></div>${xs.length ? `<ul class="dated">${xs.map((x) => `<li><span class="mute">${esc(kShort(x.x))}</span><span>${L('{name} pays {c} times', '{name} paga {c} veces', { name: esc(x.i.name), c: x.c })}</span><span class="num ok">+${fm(x.extra)}</span></li>`).join('')}</ul><p class="mute" style="font-size:14px">${L('Every-2-weeks pay lands 3 times in two months a year. Budget your bills on 2 paychecks and give the extra one a job ahead of time.', 'Si cobras cada 2 semanas, dos meses al año cobras 3 veces. Planea tus pagos con 2 cobros y dale un destino al extra con tiempo.')}</p>` : `<p class="mute">${L('No months with extra paychecks coming up.', 'No hay meses con cobros extra próximamente.')}</p>`}</section>` : ''}
     <section class="sect"><div class="secthead"><h2>${L('Paychecks in', 'Cobros en')} ${kLabel(cur)}</h2><span class="mute">${fm(T.income)} ${L('total', 'en total')}</span></div>
       ${pcs ? `<table class="stack"><thead><tr><th>${L('Date', 'Fecha')}</th><th>${L('Source', 'Fuente')}</th><th class="num">${L('Amount', 'Monto')}</th><th class="num">${L('Assigned', 'Asignado')}</th><th class="num">${L('Left', 'Libre')}</th></tr></thead><tbody>${pcs}</tbody></table><p class="mute" style="font-size:13px">${L('Got paid a different amount? Change it here. It only affects this paycheck.', '¿Cobraste un monto distinto? Cámbialo aquí. Solo afecta a este cobro.')}</p>` : `<p class="emptyline">${L('No paychecks land in this month.', 'No hay cobros en este mes.')}</p>`}
     </section>`;
@@ -230,7 +234,7 @@ export function moveAlloc(key, from, to) {
   a[to] = r2((+a[to] || 0) + amt);
   Store.commit();
   const p = T.pcs.find((x) => x.key === to);
-  Store.toast(L(`Moved ${fm(amt)} of “${itName(it)}” to ${p ? pcName(p) : 'that paycheck'}.`, `Se movieron ${fm(amt)} de “${itName(it)}” a ${p ? pcName(p) : 'ese cobro'}.`), true);
+  Store.toast(L('Moved {amt} of “{name}” to {pc}.', 'Se movieron {amt} de “{name}” a {pc}.', { amt: fm(amt), name: itName(it), pc: p ? pcName(p) : L('that paycheck', 'ese cobro') }), true);
 }
 
 export function vPlan() {

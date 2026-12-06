@@ -1,12 +1,12 @@
-/* Main application coordinator: chrome, 5-hub + mobile bottom nav, events, midnight watcher, SW updates */
-import { DAY } from './constants.js';
+/* Main application coordinator: chrome, 5-hub + mobile bottom nav, language menu, backup reminder, events, midnight watcher, SW updates */
+import { DAY, LANGUAGES } from './constants.js';
 import { exportModal, importModal, openBackup, saveBackup, summaryModal } from './backup.js';
 import {
   addM, ds, esc, fm, getCurrentMonthKey, getLang, getToday, getTodayStr,
-  kLabel, kp, L, mk, mName, pd, r2, setLocale,
+  kLabel, kp, L, mk, mName, pd, pluralWord, r2, sDate, setLocale,
 } from './i18n.js';
 import {
-  actv, asgOf, debtStart, ensureMonth, getMonth, hasData, monthlyAvg, payoff, planned, suggestCore, totals,
+  actv, asgOf, debtStart, ensureMonth, expDates, getMonth, hasAny, hasData, monthlyAvg, payoff, planned, suggestCore, totals,
 } from './math.js';
 import { rcGC, rcHydrate, rcSave, rcViewer } from './receipts.js';
 import { seed } from './seed.js';
@@ -14,7 +14,7 @@ import { Store } from './storage.js';
 import { disconnectCharts, drawCF, wireMoneyBar, wireReportsChart } from './ui/charts.js';
 import {
   applyLook, assignModal, carryOver, dailyModal, delDaily, expenseModal, incomeModal,
-  linkText, logModal, makeFav, registerSettingsHooks, settingsModal, useFav, wrapUpModal,
+  linkText, logModal, makeFav, parseAmountField, registerSettingsHooks, settingsModal, useFav, wrapUpModal,
 } from './ui/forms.js';
 import { closeModal } from './ui/modal.js';
 import { isOnboardingOpen, onboarding } from './ui/onboarding.js';
@@ -100,12 +100,29 @@ new MutationObserver(() => {
   }
 }).observe(document, { childList: true, subtree: true });
 
-/* Overflow menu helpers */
+/* Dropdown menu helpers */
 function closeMenu() {
   const dd = $('#moreMenu');
   const btn = $('#moreBtn');
   if (dd) dd.hidden = true;
   if (btn) btn.setAttribute('aria-expanded', 'false');
+  const ldd = $('#langMenu');
+  const lbtn = $('#langBtn');
+  if (ldd) ldd.hidden = true;
+  if (lbtn) lbtn.setAttribute('aria-expanded', 'false');
+}
+
+function needsBackupReminder() {
+  const S = Store.S;
+  const st = S.settings;
+  if (S.example) return false;
+  const now = Date.now();
+  if (st.backupSnoozeUntil && st.backupSnoozeUntil > now) return false;
+  const realMonths = Object.values(S.months).filter(hasAny);
+  if (!realMonths.length) return false;
+  if (st.lastBackupAt) return now - st.lastBackupAt > 30 * DAY;
+  const totalItems = realMonths.reduce((s, m) => s + m.incomes.length + m.expenses.length + (m.daily || []).length, 0);
+  return totalItems >= 8;
 }
 
 function renderBanners() {
@@ -120,6 +137,12 @@ function renderBanners() {
   }
   if (Store.S.example) {
     parts.push(`<div class="banner"><div class="wrap"><p><b>${L('These are example numbers', 'Estos son números de ejemplo')}</b> ${L('to show how it works. Edit them, or clear them and start with your own.', 'para mostrar cómo funciona. Edítalos, o bórralos y empieza con los tuyos.')}</p><button class="btn small" data-act="ex-keep">${L('Keep and edit', 'Mantener y editar')}</button><button class="btn small primary" data-act="ex-clear">${L('Clear example', 'Borrar ejemplo')}</button></div></div>`);
+  } else if (needsBackupReminder()) {
+    const days = Store.S.settings.lastBackupAt ? Math.floor((Date.now() - Store.S.settings.lastBackupAt) / DAY) : null;
+    const msg = days
+      ? L('It’s been {n} days since your last backup.', 'Han pasado {n} días desde tu última copia de seguridad.', { n: days })
+      : L('You haven’t saved a backup file yet.', 'Todavía no has guardado una copia de seguridad.');
+    parts.push(`<div class="banner info" role="status"><div class="wrap"><p><b>💾 ${msg}</b> ${L('Your budget lives only on this device — save a backup copy so you never lose it.', 'Tu presupuesto vive solo en este dispositivo: guarda una copia para no perderlo nunca.')}</p><button class="btn small" data-act="backup-snooze">${L('Later', 'Más tarde')}</button><button class="btn small primary" data-act="save-backup">${L('Save backup', 'Guardar copia')}</button></div></div>`);
   }
   $('#banner').innerHTML = parts.join('');
 }
@@ -167,14 +190,20 @@ function renderHeader(T) {
   $('#privBtn').setAttribute('aria-label', priv ? L('Show amounts', 'Mostrar montos') : L('Hide amounts (privacy mode)', 'Ocultar montos (modo privacidad)'));
   $('#privBtn').title = priv ? L('Show amounts', 'Mostrar montos') : L('Blur amounts', 'Difuminar montos');
 
-  $('#langBtn').textContent = getLang() === 'es' ? 'EN' : 'ES';
-  $('#langBtn').setAttribute('aria-label', L('Cambiar a español', 'Switch to English'));
+  const curLang = getLang();
+  $('#langBtn').textContent = LANGUAGES[curLang]?.code || 'EN';
+  $('#langBtn').setAttribute('aria-label', L('Language', 'Idioma'));
+  $('#langBtn').title = LANGUAGES[curLang]?.name || 'English';
+  $('#langMenu').innerHTML = Object.entries(LANGUAGES).map(([k, info]) =>
+    `<button type="button" role="menuitemradio" aria-checked="${curLang === k}" data-act="set-lang" data-id="${k}"><span class="lcode">${info.code}</span><span>${esc(info.name)}</span></button>`
+  ).join('');
+
   $('#themeBtn').setAttribute('aria-label', L('Switch light or dark mode', 'Cambiar modo claro u oscuro'));
   $('#setBtn').setAttribute('aria-label', L('Settings', 'Ajustes'));
   $('#moreBtn').setAttribute('aria-label', L('More actions', 'Más acciones'));
 
   $('#moreMenu').innerHTML = `
-    <button type="button" data-act="wrap-up"${prev ? '' : ' disabled'}>✨ ${L(`Kick off ${kLabel(cur)}`, `Preparar ${kLabel(cur)}`)}</button>
+    <button type="button" data-act="wrap-up"${prev ? '' : ' disabled'}>✨ ${L('Kick off {m}', 'Preparar {m}', { m: kLabel(cur) })}</button>
     <button type="button" data-act="carry"${prev ? '' : ' disabled'}>↻ ${L('Quick carry over', 'Copiar recurrentes')}</button>
     <hr>
     <button type="button" data-act="summary">🖨 ${L('One-page summary', 'Resumen PDF')}</button>
@@ -206,9 +235,9 @@ function render(reason = 'render') {
   applyLook();
 
   const ae = document.activeElement;
-  const fk = ae && ['actual', 'ovr', 'startbal', 'extra', 'search'].find((k) => ae.dataset && ae.dataset[k] != null);
+  const fk = ae && ['actual', 'ovr', 'startbal', 'extra', 'search', 'dsearch'].find((k) => ae.dataset && ae.dataset[k] != null);
   const fv = fk ? ae.dataset[fk] : null;
-  const selStart = fk === 'search' ? ae.selectionStart : null;
+  const selStart = (fk === 'search' || fk === 'dsearch') ? ae.selectionStart : null;
 
   const T = totals(Store.S, Store.cur, Store.memo);
   if (reason !== 'search') {
@@ -237,7 +266,7 @@ function render(reason = 'render') {
     const el = document.querySelector(`[data-${fk}="${CSS.escape(fv)}"]`);
     if (el) {
       el.focus();
-      if (fk === 'search' && selStart != null) {
+      if ((fk === 'search' || fk === 'dsearch') && selStart != null) {
         try { el.setSelectionRange(selStart, selStart); } catch {}
       }
     }
@@ -257,10 +286,13 @@ $('#privBtn').onclick = () => {
   Store.S.settings.privacy = !Store.S.settings.privacy;
   Store.commit();
 };
-$('#langBtn').onclick = () => {
-  Store.S.settings.lang = getLang() === 'es' ? 'en' : 'es';
-  setLocale(Store.S.settings);
-  Store.commit();
+$('#langBtn').onclick = (e) => {
+  e.stopPropagation();
+  const dd = $('#langMenu');
+  const open = dd.hidden;
+  closeMenu();
+  dd.hidden = !open;
+  $('#langBtn').setAttribute('aria-expanded', String(open));
 };
 $('#themeBtn').onclick = () => {
   const t = Store.S.settings.theme;
@@ -274,6 +306,7 @@ $('#moreBtn').onclick = (e) => {
   e.stopPropagation();
   const dd = $('#moreMenu');
   const open = dd.hidden;
+  closeMenu();
   dd.hidden = !open;
   $('#moreBtn').setAttribute('aria-expanded', String(open));
 };
@@ -337,6 +370,13 @@ document.addEventListener('click', (ev) => {
   const id = b.dataset.id;
 
   switch (b.dataset.act) {
+    case 'set-lang':
+      if (LANGUAGES[id]) {
+        Store.S.settings.lang = id;
+        setLocale(Store.S.settings);
+        Store.commit();
+      }
+      break;
     case 'add-inc': incomeModal(null); break;
     case 'add-bonus': incomeModal(null, 'one_time'); break;
     case 'edit-inc': incomeModal(id); break;
@@ -351,6 +391,11 @@ document.addEventListener('click', (ev) => {
     case 'import-csv': importModal(); break;
     case 'save-backup': saveBackup(); break;
     case 'open-backup': openBackup(); break;
+    case 'backup-snooze':
+      Store.S.settings.backupSnoozeUntil = Date.now() + 14 * DAY;
+      Store.commit();
+      showToast(L('Backup reminder snoozed for 14 days.', 'Recordatorio pospuesto por 14 días.'));
+      break;
     case 'quick-add': $('#fab').click(); break;
     case 'open-cat': PlanUI.fcat = id; PlanUI.filt = 'all'; PlanUI.q = ''; Store.setHub('plan', 'expenses'); window.scrollTo({ top: 0 }); break;
     case 'day':
@@ -362,6 +407,17 @@ document.addEventListener('click', (ev) => {
         document.querySelector(`[data-act=day][data-id="${id}"]`)?.focus();
       }
       break;
+    case 'djump': {
+      const targetMonth = id.slice(0, 7);
+      DailyUI.selDay = id;
+      if (targetMonth !== Store.cur) Store.cur = targetMonth;
+      render();
+      document.getElementById('daypanel')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      break;
+    }
+    case 'donlyrc': DailyUI.onlyRc = !DailyUI.onlyRc; render(); break;
+    case 'dsearchall': DailyUI.searchAll = !DailyUI.searchAll; render(); break;
+    case 'dclear': DailyUI.q = ''; DailyUI.onlyRc = false; DailyUI.searchAll = false; DailyUI.calCat = ''; render(); break;
     case 'dedit': dailyModal(id); break;
     case 'mkfav': makeFav(id); break;
     case 'rcv': rcViewer({ kind: 'd', id }, b.dataset.i); break;
@@ -377,7 +433,9 @@ document.addEventListener('click', (ev) => {
       Store.checkpoint();
       const n = suggestCore(Store.S, Store.cur, Store.memo);
       Store.commit();
-      showToast(n ? L(`Assigned ${n} item${n > 1 ? 's' : ''} to paychecks.`, `Se asignaron ${n} partida${n > 1 ? 's' : ''} a cobros.`) : L('Everything is already assigned.', 'Todo está ya asignado.'), n > 0);
+      showToast(n
+        ? L('Assigned {n} {word} to paychecks.', 'Se asignaron {n} {word} a cobros.', { n, word: pluralWord(n, 'item') })
+        : L('Everything is already assigned.', 'Todo está ya asignado.'), n > 0);
       break;
     }
     case 'clear-asg':
@@ -390,10 +448,23 @@ document.addEventListener('click', (ev) => {
       const e = ensureMonth(Store.S, Store.cur).expenses.find((x) => x.sid === id);
       if (e) {
         Store.checkpoint();
-        e.paid = true;
-        if (actv(Store.S, e, Store.cur, Store.memo) == null) e.actual = planned(Store.S, e, Store.cur, Store.memo);
-        Store.commit();
-        showToast(L(`Marked “${e.name}” paid.`, `“${e.name}” marcado como pagado.`), true);
+        const occDate = b.dataset.date;
+        const allDates = expDates(e, Store.cur).filter((d) => d != null).map(ds);
+        if (occDate && allDates.length > 1) {
+          e.paidDates = Array.isArray(e.paidDates) ? [...e.paidDates] : [];
+          if (!e.paidDates.includes(occDate)) {
+            e.paidDates.push(occDate);
+            if (!(e.log && e.log.length)) e.actual = r2((+e.actual || 0) + (+e.amount || 0));
+          }
+          if (allDates.every((d) => e.paidDates.includes(d))) e.paid = true;
+          Store.commit();
+          showToast(L('Marked “{name}” ({date}) paid.', '“{name}” ({date}) marcado como pagado.', { name: e.name, date: sDate(pd(occDate)) }), true);
+        } else {
+          e.paid = true;
+          if (actv(Store.S, e, Store.cur, Store.memo) == null) e.actual = planned(Store.S, e, Store.cur, Store.memo);
+          Store.commit();
+          showToast(L('Marked “{name}” paid.', '“{name}” marcado como pagado.', { name: e.name }), true);
+        }
       }
       break;
     }
@@ -447,14 +518,28 @@ $('#main').addEventListener('change', async (ev) => {
   if (t.dataset.actual != null) {
     const e = m.expenses.find((x) => x.sid === t.dataset.actual);
     if (!e) return;
-    Store.checkpoint();
-    e.actual = t.value === '' ? null : r2(t.value);
-    setTimeout(() => Store.commit());
+    const raw = t.value.trim();
+    if (raw === '') {
+      Store.checkpoint();
+      e.actual = null;
+      setTimeout(() => Store.commit());
+    } else {
+      const val = parseAmountField(raw);
+      if (isFinite(val) && val >= 0) {
+        Store.checkpoint();
+        e.actual = r2(val);
+        setTimeout(() => Store.commit());
+      } else {
+        showToast(L('Enter a valid amount (e.g. 12.50 or 36/2).', 'Escribe un monto válido (p. ej. 12.50 o 36/2).'));
+        render();
+      }
+    }
   } else if (t.dataset.paid != null) {
     const e = m.expenses.find((x) => x.sid === t.dataset.paid);
     if (!e) return;
     Store.checkpoint();
     e.paid = t.checked;
+    if (!e.paid) delete e.paidDates;
     if (e.paid && actv(Store.S, e, Store.cur, Store.memo) == null) e.actual = planned(Store.S, e, Store.cur, Store.memo);
     Store.commit();
   } else if (t.dataset.ovr != null) {
@@ -506,11 +591,16 @@ $('#main').addEventListener('drop', (ev) => {
   moveAlloc(d.k, d.f, z.dataset.drop);
 });
 
-/* Delegated live inputs (search & debt what-if) */
+/* Delegated live inputs (Plan search, Daily search, & debt what-if) */
 $('#main').addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.dataset.search != null) {
     PlanUI.q = t.value;
+    render('search');
+    return;
+  }
+  if (t.dataset.dsearch != null) {
+    DailyUI.q = t.value;
     render('search');
     return;
   }
@@ -600,6 +690,7 @@ if (HOSTED && 'serviceWorker' in navigator) {
 const params = new URLSearchParams(location.search);
 
 /* Boot */
+setLocale(Store.S.settings);
 applyLook();
 render();
 setTimeout(() => rcGC().catch(() => {}), 4000);

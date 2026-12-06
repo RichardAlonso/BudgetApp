@@ -1,6 +1,6 @@
 /* Hub 5: Insights — Multi-month interactive reports, daily breakdown, category deep-dive, summary */
 import {
-  addM, catOpt, esc, fm, getLang, kLabel, kShort, L, lDate, moN, pd, plural, r2, sDate, shortF, tc,
+  addM, catOpt, esc, fm, getLang, kLabel, kShort, L, lDate, moN, pd, plural, pluralWord, r2, sDate, shortF, tc,
 } from '../i18n.js';
 import {
   catColor, dailyMap, dcName, dcOf, debtStart, fund, fundStart, getMonth, goalProgress,
@@ -29,7 +29,8 @@ function dailyReport(ks) {
   const all = per.reduce((s, p) => s + p.D.total, 0);
   ids.sort((a, b) => tot(b) - tot(a));
   const mx = Math.max(1, ...ids.map(tot));
-  return `<section class="sect"><div class="secthead"><h2>📅 ${L('Daily spending by category', 'Gastos diarios por categoría')}</h2><span class="mute">${fm(all)} ${L('in', 'en')} ${per.reduce((s, p) => s + p.D.n, 0)} ${L('entries', 'gastos')}</span></div>
+  const nTot = per.reduce((s, p) => s + p.D.n, 0);
+  return `<section class="sect"><div class="secthead"><h2>📅 ${L('Daily spending by category', 'Gastos diarios por categoría')}</h2><span class="mute">${fm(all)} ${L('in', 'en')} ${nTot} ${pluralWord(nTot, 'entry')}</span></div>
     <div class="bars">${ids.map((id) => { const dc = dcOf(S, id); const v = tot(id); return `<div class="brow"><span><span aria-hidden="true">${esc(dc.emoji)}</span> ${esc(dcName(dc, lang))}</span><div class="track"><i style="width:${(v / mx) * 100}%;background:${esc(dc.color)}"></i></div><small>${fm(v)} · ${all ? Math.round((v / all) * 100) : 0}%</small></div>`; }).join('')}</div>
     ${ks.length > 1 ? `<div class="scroll" style="margin-top:18px"><table class="rtab"><thead><tr><th>${L('Daily category', 'Categoría diaria')}</th>${ks.map((x) => `<th class="num">${esc(kShort(x))}</th>`).join('')}<th class="num">${L('Average', 'Promedio')}</th></tr></thead><tbody>
     ${ids.map((id) => { const dc = dcOf(S, id); return `<tr><td><span aria-hidden="true">${esc(dc.emoji)}</span> ${esc(dcName(dc, lang))}</td>${per.map((p) => `<td class="num">${p.D.byCat[id] ? fm(p.D.byCat[id].sum) : '<span class="mute">—</span>'}</td>`).join('')}<td class="num"><b>${fm(tot(id) / ks.length)}</b></td></tr>`; }).join('')}
@@ -102,7 +103,7 @@ function catDetail(ks) {
     const e = it.e;
     const k = ks[ks.length - 1];
     const bits = [];
-    bits.push(e.freq === 'every_n_months' ? L(`every ${e.term} months`, `cada ${e.term} meses`) : shortF()[e.freq].toLowerCase());
+    bits.push(e.freq === 'every_n_months' ? L('every {n} months', 'cada {n} meses', { n: e.term }) : shortF()[e.freq].toLowerCase());
     const d = it.dates.filter((x) => x != null);
     if (d.length) bits.push(L('due ', 'vence ') + d.map(sDate).join(L(' & ', ' y ')));
     if (e.freq === 'every_n_months') {
@@ -113,10 +114,10 @@ function catDetail(ks) {
     if (e.debtBal != null) {
       const B = debtStart(S, e, k, Store.memo);
       const po = payoff(B, e.debtApr, monthlyAvg(e));
-      bits.push(L(`owe ${fm(B)} at ${+e.debtApr || 0}%`, `debes ${fm(B)} al ${+e.debtApr || 0}%`));
+      bits.push(L('owe {amt} at {apr}%', 'debes {amt} al {apr}%', { amt: fm(B), apr: +e.debtApr || 0 }));
       if (po) bits.push(L('paid off ', 'pagada en ') + kShort(addM(k, Math.max(0, po.n - 1))));
     }
-    if (e.goalTarget > 0) bits.push(L(`goal ${fm(goalProgress(S, e, k, Store.memo))} of ${fm(e.goalTarget)}`, `meta ${fm(goalProgress(S, e, k, Store.memo))} de ${fm(e.goalTarget)}`));
+    if (e.goalTarget > 0) bits.push(L('goal {cur} of {target}', 'meta {cur} de {target}', { cur: fm(goalProgress(S, e, k, Store.memo)), target: fm(e.goalTarget) }));
     if (e.cat !== C) bits.push(L('main category ', 'categoría principal ') + tc(e.cat));
     const other = (e.tags || []).filter((t) => t !== C);
     if (other.length) bits.push(L('also ', 'también ') + other.map(tc).join(', '));
@@ -136,7 +137,7 @@ function catDetail(ks) {
     : '';
 
   return `<section class="sect cdsec" id="catdetail"><div class="secthead"><h2>${L('Category details', 'Detalle por categoría')}</h2><label class="cdsel">${L('Show', 'Ver')} ${sel}</label></div>
-    <div class="figs cf3 f4"><div class="fig"><b>${fm(total)}</b><span>${esc(tc(C))} · ${moN(ks.length)}</span></div><div class="fig"><b>${fm(avg)}</b><span>${L('Average per month', 'Promedio por mes')}</span></div><div class="fig"><b>${share}%</b><span>${L(`Of your spending · ${ofInc}% of income`, `De tu gasto · ${ofInc}% del ingreso`)}</span></div><div class="fig"><b>${rows.length}</b><span>${plural(rows.length, 'Expense', 'Expenses', 'Gasto', 'Gastos')} ${L('in', 'en')} ${esc(tc(C))}</span></div></div>
+    <div class="figs cf3 f4"><div class="fig"><b>${fm(total)}</b><span>${esc(tc(C))} · ${moN(ks.length)}</span></div><div class="fig"><b>${fm(avg)}</b><span>${L('Average per month', 'Promedio por mes')}</span></div><div class="fig"><b>${share}%</b><span>${L('Of your spending · {pct}% of income', 'De tu gasto · {pct}% del ingreso', { pct: ofInc })}</span></div><div class="fig"><b>${rows.length}</b><span>${plural(rows.length, 'Expense', 'Expenses', 'Gasto', 'Gastos')} ${L('in', 'en')} ${esc(tc(C))}</span></div></div>
     ${ks.length > 1 ? `<div class="bars" style="margin-top:20px">${months.map((m) => `<div class="brow"><span>${esc(kShort(m.x))}</span><div class="track"><i class="plan" style="width:${(m.plan / mx) * 100}%;background:${catColor(S, C)}"></i><i style="width:${(m.tot / mx) * 100}%;background:${catColor(S, C)}"></i></div><small>${fm(m.tot)}${m.plan !== m.tot ? ` · ${L('planned', 'previsto')} ${fm(m.plan)}` : ''}</small></div>`).join('')}</div>` : ''}
     <div style="margin-top:20px">${tbl}</div>${bl}</section>`;
 }
@@ -149,7 +150,7 @@ export function vInsights() {
     const x = addM(cur, -j);
     if (hasAny(S.months[x])) ks.push(x);
   }
-  const nav = `<div class="row"><div class="fchips" role="group">${[3, 6, 12].map((n) => `<button class="fchip" data-rep="${n}" aria-pressed="${InsightsUI.repN === n}">${L(`${n} months`, `${n} meses`)}</button>`).join('')}</div><button class="btn small" data-act="summary">🖨 ${L('One-page summary', 'Resumen PDF')}</button></div>`;
+  const nav = `<div class="row"><div class="fchips" role="group">${[3, 6, 12].map((n) => `<button class="fchip" data-rep="${n}" aria-pressed="${InsightsUI.repN === n}">${moN(n)}</button>`).join('')}</div><button class="btn small" data-act="summary">🖨 ${L('One-page summary', 'Resumen PDF')}</button></div>`;
   if (!ks.length) return `<div class="secthead"><h2>${L('Insights', 'Informes')}</h2>${nav}</div>${emptyCard()}`;
 
   const rows = ks.map((x) => {
@@ -198,7 +199,7 @@ export function vInsights() {
       <div class="rchart">${cols}</div>
       <div class="chart-readout" id="repReadout"></div>
     </section>
-    <section class="sect"><div class="secthead"><h2>${L('Spending by category', 'Gasto por categoría')}</h2></div>${tbl}<p class="mute" style="font-size:13px">${L('Uses what you actually spent where you entered it, and the planned amount otherwise', 'Usa lo que gastaste de verdad donde lo anotaste, y lo previsto en el resto')}${estN ? L(` (${estN} item${estN > 1 ? 's' : ''} still on planned amounts)`, ` (${estN} partida${estN > 1 ? 's' : ''} aún con lo previsto)`) : ''}.</p></section>
+    <section class="sect"><div class="secthead"><h2>${L('Spending by category', 'Gasto por categoría')}</h2></div>${tbl}<p class="mute" style="font-size:13px">${L('Uses what you actually spent where you entered it, and the planned amount otherwise', 'Usa lo que gastaste de verdad donde lo anotaste, y lo previsto en el resto')}${estN ? L(' ({n} {word} still on planned amounts)', ' ({n} {word} aún con lo previsto)', { n: estN, word: pluralWord(estN, 'item') }) : ''}.</p></section>
     ${dailyReport(ks)}
     ${catDetail(ks)}
     ${(() => {

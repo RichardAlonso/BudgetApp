@@ -1,7 +1,7 @@
 /* Offline support for Monthly Budget Planner v2 (zero-build ES modules).
    HTML & JS/CSS use network-first so GitHub Pages updates appear quickly, falling back to cache offline.
    Icons and Google Fonts use cache-first with background revalidation. Bump V whenever CORE changes. */
-const V = 'budget-v2';
+const V = 'budget-v2.1';
 const CORE = [
   './',
   './index.html',
@@ -13,6 +13,9 @@ const CORE = [
   './js/app.js',
   './js/constants.js',
   './js/i18n.js',
+  './js/locales/ru.js',
+  './js/locales/fr.js',
+  './js/locales/pt.js',
   './js/math.js',
   './js/csv.js',
   './js/storage.js',

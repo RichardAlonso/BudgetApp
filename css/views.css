@@ -881,3 +881,36 @@ td .rcchip { margin: 6px 0 0; }
   .stack td:first-child::before { display: none; }
   .stack td:empty { display: none; }
 }
+
+/* Daily search & receipt filter results */
+.dsearch-res {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border: 1px solid var(--rule);
+  border-radius: min(var(--rl), 18px);
+  background: var(--panel);
+}
+.dsearch-res .ftitle { margin-top: 0; }
+.dsearch-res .dentries { margin-top: 10px; }
+.dsearch-meta { font-size: 12.5px; color: var(--mute); display: block; }
+
+/* Settings storage & backup status meter */
+.storstat {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 13.5px;
+}
+.storstat b { display: block; font-size: 15px; }
+.storstat span { color: var(--mute); font-size: 12.5px; }
+
+/* Onboarding multi-language & currency grids */
+.ob-opts.grid3 { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.ob-opts.grid3 .ob-opt { padding: 12px 14px; }
+.ob-opts.grid3 .mono { font-size: 16px; width: 34px; height: 34px; }
+.setgrp select.cursel { width: 100%; max-width: 320px; }
+

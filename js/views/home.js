@@ -1,27 +1,30 @@
 /* Hub 1: Home (Overview) + shared view components (emptyCard, lateBox, limitBox, editIcon) */
 import { DAY, GOALS } from '../constants.js';
 import {
-  esc, fm, getCurrentMonthKey, getLang, getToday, getTodayStr, getTodayUTC, kLabel, L, plural, r2, sDate, tc,
+  ds, esc, fm, getCurrentMonthKey, getLang, getToday, getTodayStr, getTodayUTC,
+  kLabel, L, plural, pluralWord, r2, sDate, tc,
 } from '../i18n.js';
 import {
   catColor, dailyStatus, dcName, dcOf, debtStart, extraChecks, goalProgress, hasData,
-  limitAlerts, pcName, planned, totals,
+  isOccurrencePaid, limitAlerts, pcName, planned, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { limitMsg } from '../ui/forms.js';
 
 export const editIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>`;
 
+const EMERGENCY_RE = /emerg|резерв|подушк|urgence|rainy|colch[oó]n|reserva/i;
+
 export function emptyCard() {
   const cur = Store.cur;
   const prev = Store.prevWithData(cur);
   return `<div class="empty">
-    <h2>${L(`Nothing planned for ${kLabel(cur)} yet`, `Aún no hay nada planificado para ${kLabel(cur)}`)}</h2>
+    <h2>${L('Nothing planned for {m} yet', 'Aún no hay nada planificado para {m}', { m: kLabel(cur) })}</h2>
     <p>${prev
-      ? L(`Kick off ${kLabel(cur)} by reviewing ${kLabel(prev)} and bringing over your recurring income and bills.`, `Prepara ${kLabel(cur)} revisando ${kLabel(prev)} y trayendo tus ingresos y pagos recurrentes.`)
+      ? L('Kick off {cur} by reviewing {prev} and bringing over your recurring income and bills.', 'Prepara {cur} revisando {prev} y trayendo tus ingresos y pagos recurrentes.', { cur: kLabel(cur), prev: kLabel(prev) })
       : L('Start with your income, then add your bills.', 'Empieza con tus ingresos y luego añade tus pagos.')}</p>
     <div class="row">
-      ${prev ? `<button class="btn primary" data-act="wrap-up">✨ ${L(`Kick off ${kLabel(cur)}`, `Preparar ${kLabel(cur)}`)}</button><button class="btn" data-act="carry">${L('Quick carry over', 'Copia rápida')}</button>` : ''}
+      ${prev ? `<button class="btn primary" data-act="wrap-up">✨ ${L('Kick off {m}', 'Preparar {m}', { m: kLabel(cur) })}</button><button class="btn" data-act="carry">${L('Quick carry over', 'Copia rápida')}</button>` : ''}
       <button class="btn${prev ? '' : ' primary'}" data-act="add-inc">${L('Add income', 'Añadir ingreso')}</button>
       <button class="btn" data-act="add-exp">${L('Add expense', 'Añadir gasto')}</button>
     </div>
@@ -36,7 +39,11 @@ export function limitBox(k) {
 
 export function lateBox(T) {
   if (!T.late.length) return '';
-  return `<div class="alert"><b>${L(`${T.late.length} bill${T.late.length > 1 ? 's are' : ' is'} paid by a paycheck that arrives after the due date`, `${T.late.length} pago${T.late.length > 1 ? 's se pagan' : ' se paga'} con un cobro que llega después del vencimiento`)}</b><ul>${T.late.map(({ it, l }) => `<li><button class="link" data-act="assign" data-id="${esc(it.key)}">${esc(it.e.name)}</button>: ${L('due', 'vence')} ${sDate(l.due)}, ${L('paid from', 'pagado con')} ${sDate(l.pc.t)}.${l.hasEarlier ? '' : it.e.freq === 'monthly' ? ' ' + L('No paycheck lands before it, so consider paying it from last month’s paychecks.', 'No hay cobros antes, así que considera pagarlo con los ingresos del mes anterior.') : ''}</li>`).join('')}</ul></div>`;
+  const n = T.late.length;
+  const heading = n === 1
+    ? L('1 bill is paid by a paycheck that arrives after the due date', '1 pago se paga con un cobro que llega después del vencimiento')
+    : L('{n} bills are paid by a paycheck that arrives after the due date', '{n} pagos se pagan con un cobro que llega después del vencimiento', { n });
+  return `<div class="alert"><b>${heading}</b><ul>${T.late.map(({ it, l }) => `<li><button class="link" data-act="assign" data-id="${esc(it.key)}">${esc(it.e.name)}</button>: ${L('due', 'vence')} ${sDate(l.due)}, ${L('paid from', 'pagado con')} ${sDate(l.pc.t)}.${l.hasEarlier ? '' : it.e.freq === 'monthly' ? ' ' + L('No paycheck lands before it, so consider paying it from last month’s paychecks.', 'No hay cobros antes, así que considera pagarlo con los ingresos del mes anterior.') : ''}</li>`).join('')}</ul></div>`;
 }
 
 function dueSoon(T) {
@@ -48,12 +55,19 @@ function dueSoon(T) {
   for (const it of T.its) {
     if (it.virtual || it.e.paid) continue;
     const e = it.e;
+    const validDates = it.dates.filter((d) => d != null);
+    const multi = validDates.length > 1;
     const per = ['twice_monthly', 'biweekly', 'weekly', 'every_n_months'].includes(e.freq) ? e.amount : planned(Store.S, e, Store.cur, Store.memo);
-    for (const d of it.dates) if (d != null && d <= t7) list.push({ d, e, per, over: d < t0 });
+    for (const d of validDates) {
+      const dStr = ds(d);
+      if (d <= t7 && !isOccurrencePaid(e, dStr)) {
+        list.push({ d, dStr, e, per, over: d < t0, multi });
+      }
+    }
   }
   list.sort((a, b) => a.d - b.d);
   return `<section class="soon"><div class="secthead"><h2>${L('Coming up this week', 'Esta semana')}</h2><span class="mute">${L('unpaid bills due by', 'pagos pendientes hasta el')} ${sDate(t7)}</span></div>${list.length
-    ? `<ul class="dated">${list.map((x) => `<li><span class="${x.over ? 'bad' : 'mute'}">${x.over ? L('Overdue', 'Vencido') : sDate(x.d)}</span><span>${esc(x.e.name)}${x.over ? ` <span class="mute">· ${L('was due', 'vencía el')} ${sDate(x.d)}</span>` : ''}</span><span class="num">${fm(x.per)} <button class="btn small" data-act="mark-paid" data-id="${esc(x.e.sid)}" style="margin-left:8px">${L('Mark paid', 'Marcar pagado')}</button></span></li>`).join('')}</ul>`
+    ? `<ul class="dated">${list.map((x) => `<li><span class="${x.over ? 'bad' : 'mute'}">${x.over ? L('Overdue', 'Vencido') : sDate(x.d)}</span><span>${esc(x.e.name)}${x.over ? ` <span class="mute">· ${L('was due', 'vencía el')} ${sDate(x.d)}</span>` : ''}</span><span class="num">${fm(x.per)} <button class="btn small" data-act="mark-paid" data-id="${esc(x.e.sid)}"${x.multi ? ` data-date="${x.dStr}"` : ''} style="margin-left:8px">${L('Mark paid', 'Marcar pagado')}</button></span></li>`).join('')}</ul>`
     : `<p class="mute" style="margin:0">${L('Nothing unpaid is due in the next 7 days.', 'No hay pagos pendientes en los próximos 7 días.')}</p>`}</section>`;
 }
 
@@ -65,6 +79,7 @@ function goalsCard(T) {
   const now = getToday();
   const st = dailyStatus(S, cur, now, Store.memo);
   const m = T.m;
+  const hasBothSaveGoals = g.includes('save') && g.includes('emergency');
   const row = (k, txt, btn) => `<li><span class="gi" aria-hidden="true">${GOALS[k][0]}</span><div><b>${L(GOALS[k][1], GOALS[k][2])}</b><span class="mute">${txt}</span></div>${btn || ''}</li>`;
   const out = g.map((k) => {
     switch (k) {
@@ -73,32 +88,45 @@ function goalsCard(T) {
           k,
           st.lines.length
             ? (st.left >= 0
-              ? L(`${fm(st.left)} left of ${fm(st.plan)}`, `${fm(st.left)} disponibles de ${fm(st.plan)}`) + (st.perDay ? L(` · about ${fm(st.perDay)} a day`, ` · unos ${fm(st.perDay)} al día`) : '')
-              : `<span class="bad">${L(`${fm(-st.left)} over your daily budget`, `${fm(-st.left)} por encima de tu presupuesto diario`)}</span>`)
-            : L(`${fm(st.D.total)} logged this month`, `${fm(st.D.total)} registrados este mes`),
+              ? L('{left} left of {plan}', '{left} disponibles de {plan}', { left: fm(st.left), plan: fm(st.plan) }) + (st.perDay ? L(' · about {amt} a day', ' · unos {amt} al día', { amt: fm(st.perDay) }) : '')
+              : `<span class="bad">${L('{amt} over your daily budget', '{amt} por encima de tu presupuesto diario', { amt: fm(-st.left) })}</span>`)
+            : L('{amt} logged this month', '{amt} registrados este mes', { amt: fm(st.D.total) }),
           `<button class="btn small" data-tab="daily">${L('Daily', 'Diario')}</button>`
         );
       case 'save':
       case 'emergency': {
-        const gs = m.expenses.filter((e) => e.goalTarget > 0);
-        if (!gs.length) return row(k, L('Add a Savings item with a goal amount to track it.', 'Añade un ahorro con una meta para seguirlo.'), `<button class="btn small" data-act="add-exp" data-cat="Savings">+ ${L('Goal', 'Meta')}</button>`);
+        const allGs = m.expenses.filter((e) => e.goalTarget > 0);
+        const gs = hasBothSaveGoals
+          ? allGs.filter((e) => (k === 'emergency' ? EMERGENCY_RE.test(e.name) : !EMERGENCY_RE.test(e.name)))
+          : allGs;
+        if (!gs.length) {
+          const emptyHint = k === 'emergency'
+            ? L('Add a Savings item named “Emergency fund” with a goal amount to track it here.', 'Añade un ahorro llamado “Fondo de emergencia” con una meta para seguirlo aquí.')
+            : L('Add a Savings item with a goal amount to track it.', 'Añade un ahorro con una meta para seguirlo.');
+          return row(k, emptyHint, `<button class="btn small" data-act="add-exp" data-cat="Savings">+ ${L('Goal', 'Meta')}</button>`);
+        }
         return row(k, gs.map((e) => { const p = goalProgress(S, e, cur, Store.memo); return `${esc(e.name)}: ${Math.min(100, Math.round((p / e.goalTarget) * 100))}% · ${fm(p)} ${L('of', 'de')} ${fm(e.goalTarget)}`; }).join('<br>'));
       }
       case 'debt': {
         const ds_ = m.expenses.filter((e) => e.debtBal != null);
         if (!ds_.length) return row(k, L('Track a debt’s balance to see your payoff date.', 'Sigue el saldo de una deuda para ver cuándo la terminas.'), `<button class="btn small" data-act="add-exp" data-cat="Debt">+ ${L('Debt', 'Deuda')}</button>`);
         const tot = ds_.reduce((s, e) => s + debtStart(S, e, cur, Store.memo), 0);
-        return row(k, L(`${fm(tot)} owed across ${ds_.length} debt${ds_.length > 1 ? 's' : ''}`, `${fm(tot)} en ${ds_.length} deuda${ds_.length > 1 ? 's' : ''}`), `<button class="btn small" data-tab="forecast" data-sub="debts">${L('Plan', 'Plan')}</button>`);
+        return row(k, L('{amt} owed across {n} {word}', '{amt} en {n} {word}', { amt: fm(tot), n: ds_.length, word: pluralWord(ds_.length, 'debt') }), `<button class="btn small" data-tab="forecast" data-sub="debts">${L('Plan', 'Plan')}</button>`);
       }
       case 'bills': {
         const t0 = getTodayUTC(now);
         let n = 0;
-        for (const it of T.its) { if (it.virtual || it.e.paid) continue; for (const d of it.dates) if (d != null && d <= t0 + 7 * DAY) n++; }
-        return row(k, n ? `<span class="warn">${L(`${n} unpaid bill${n > 1 ? 's' : ''} due within a week`, `${n} pago${n > 1 ? 's' : ''} pendiente${n > 1 ? 's' : ''} esta semana`)}</span>` : L('Nothing unpaid due this week.', 'Nada pendiente esta semana.'));
+        for (const it of T.its) {
+          if (it.virtual || it.e.paid) continue;
+          for (const d of it.dates) {
+            if (d != null && d <= t0 + 7 * DAY && !isOccurrencePaid(it.e, ds(d))) n++;
+          }
+        }
+        return row(k, n ? `<span class="warn">${L('{n} unpaid {word} due within a week', '{n} {word} pendiente esta semana', { n, word: pluralWord(n, 'bill') })}</span>` : L('Nothing unpaid due this week.', 'Nada pendiente esta semana.'));
       }
       case 'live': {
         const sp = r2(T.act + T.loose);
-        return row(k, T.income ? (sp <= T.income ? L(`Spent ${fm(sp)} of ${fm(T.income)} income so far`, `Has gastado ${fm(sp)} de ${fm(T.income)} de ingresos`) : `<span class="bad">${L(`Spent ${fm(sp - T.income)} more than you earned`, `Gastaste ${fm(sp - T.income)} más de lo que ganaste`)}</span>`) : L('Add your income to compare.', 'Añade tus ingresos para comparar.'));
+        return row(k, T.income ? (sp <= T.income ? L('Spent {sp} of {inc} income so far', 'Has gastado {sp} de {inc} de ingresos', { sp: fm(sp), inc: fm(T.income) }) : `<span class="bad">${L('Spent {amt} more than you earned', 'Gastaste {amt} más de lo que ganaste', { amt: fm(sp - T.income) })}</span>`) : L('Add your income to compare.', 'Añade tus ingresos para comparar.'));
       }
     }
     return '';
@@ -118,11 +146,18 @@ function dailyCard() {
   const mx = Math.max(1, ...cats.map((c) => c[1].sum));
   const td = D.byDay[todayStr];
   return `<section class="dcard2"><div class="secthead"><h2>📅 ${L('Daily spending', 'Gastos diarios')}</h2><button class="btn small" data-tab="daily">${L('Open Daily', 'Abrir Diario')}</button></div>
-    <div class="figs"><div class="fig"><b>${fm(D.total)}</b><span>${L(`${D.n} entr${D.n === 1 ? 'y' : 'ies'} this month`, `${D.n} gasto${D.n === 1 ? '' : 's'} este mes`)}</span></div>
-    <div class="fig">${st.lines.length ? `<b class="${st.left < 0 ? 'bad' : ''}">${fm(Math.abs(st.left))}</b><span>${st.left < 0 ? L('over the daily budget', 'por encima del presupuesto diario') : st.perDay ? L(`left · ${fm(st.perDay)}/day`, `disponible · ${fm(st.perDay)}/día`) : L('left in the daily budget', 'disponible en el presupuesto diario')}</span>` : `<b>${fm(td ? td.sum : 0)}</b><span>${L('today', 'hoy')}</span>`}</div></div>
+    <div class="figs"><div class="fig"><b>${fm(D.total)}</b><span>${L('{n} {word} this month', '{n} {word} este mes', { n: D.n, word: pluralWord(D.n, 'entry') })}</span></div>
+    <div class="fig">${st.lines.length ? `<b class="${st.left < 0 ? 'bad' : ''}">${fm(Math.abs(st.left))}</b><span>${st.left < 0 ? L('over the daily budget', 'por encima del presupuesto diario') : st.perDay ? L('left · {amt}/day', 'disponible · {amt}/día', { amt: fm(st.perDay) }) : L('left in the daily budget', 'disponible en el presupuesto diario')}</span>` : `<b>${fm(td ? td.sum : 0)}</b><span>${L('today', 'hoy')}</span>`}</div></div>
     ${cats.length ? `<div class="bars" style="margin-top:14px">${cats.map(([id, v]) => { const dc = dcOf(S, id); return `<div class="brow"><span><span aria-hidden="true">${esc(dc.emoji)}</span> ${esc(dcName(dc, lang))}</span><div class="track"><i style="width:${(v.sum / mx) * 100}%;background:${esc(dc.color)}"></i></div><small>${fm(v.sum)}</small></div>`; }).join('')}</div>` : `<p class="mute" style="margin:12px 0 0">${L('Nothing logged yet. Tap + to add today’s first expense.', 'Nada registrado aún. Toca + para añadir el primer gasto de hoy.')}</p>`}
     ${limitBox(cur)}
-    ${D.loose > 0.004 ? `<p class="mute" style="font-size:13px;margin:10px 0 0">${L(`${fm(D.loose)} isn’t counted toward a budget line.`, `${fm(D.loose)} no cuentan para ninguna partida.`)} <button class="link" data-act="settings-daily" style="color:var(--acc)">${L('Link it', 'Vincular')}</button></p>` : ''}</section>`;
+    ${D.loose > 0.004 ? `<p class="mute" style="font-size:13px;margin:10px 0 0">${L('{amt} isn’t counted toward a budget line.', '{amt} no cuentan para ninguna partida.', { amt: fm(D.loose) })} <button class="link" data-act="settings-daily" style="color:var(--acc)">${L('Link it', 'Vincular')}</button></p>` : ''}</section>`;
+}
+
+function zeroBasedPraise(currency) {
+  if (currency === 'EUR') return L('Every euro has a job this month.', 'Cada euro tiene una tarea este mes.');
+  if (currency === 'USD' || currency === 'CAD') return L('Every dollar has a job this month.', 'Cada dólar tiene una tarea este mes.');
+  if (currency === 'RUB') return L('Every ruble has a job this month.', 'Cada rublo tiene una tarea este mes.');
+  return L('All of your income has a job this month.', 'Todo tu ingreso tiene una tarea este mes.');
 }
 
 export function vHome() {
@@ -134,7 +169,7 @@ export function vHome() {
 
   const L_ = T.left;
   const say = Math.abs(L_) < 0.005
-    ? (S.settings.currency === 'EUR' ? L('Every euro has a job this month.', 'Cada euro tiene una tarea este mes.') : L('Every dollar has a job this month.', 'Cada dólar tiene una tarea este mes.'))
+    ? zeroBasedPraise(S.settings.currency)
     : L_ > 0
       ? L('still needs a job. Put it toward savings, debt or a goal so it doesn’t drift away.', 'aún no tiene destino. Ponlo en ahorro, deudas o una meta para que no se te escape.')
       : L('more planned than you’ll bring in. Trim an expense or add income.', 'más previsto de lo que vas a ingresar. Recorta un gasto o añade ingresos.');
@@ -171,11 +206,11 @@ export function vHome() {
     if (it.virtual) continue;
     const e = it.e;
     it.dates.forEach((t) => {
-      if (t != null) dated.push({ t, e, amt: ['every_n_months', 'twice_monthly', 'biweekly', 'weekly'].includes(e.freq) ? e.amount : planned(S, e, cur, Store.memo) });
+      if (t != null) dated.push({ t, done: isOccurrencePaid(e, ds(t)), e, amt: ['every_n_months', 'twice_monthly', 'biweekly', 'weekly'].includes(e.freq) ? e.amount : planned(S, e, cur, Store.memo) });
     });
   }
   dated.sort((a, b) => a.t - b.t);
-  const dl = dated.map((x) => `<li class="${x.e.paid ? 'done' : ''}"><span class="mute">${sDate(x.t)}</span><span>${esc(x.e.name)}${x.e.freq === 'every_n_months' ? ` <span class="badge acc">${L('from fund', 'del fondo')}</span>` : ''}</span><span class="num">${fm(x.amt)}</span></li>`).join('')
+  const dl = dated.map((x) => `<li class="${x.done ? 'done' : ''}"><span class="mute">${sDate(x.t)}</span><span>${esc(x.e.name)}${x.e.freq === 'every_n_months' ? ` <span class="badge acc">${L('from fund', 'del fondo')}</span>` : ''}</span><span class="num">${fm(x.amt)}</span></li>`).join('')
     || `<li class="mute" style="display:block">${L('No bills have due dates this month.', 'Ningún pago tiene fecha este mes.')}</li>`;
   const npc = T.pcs.filter((p) => !p.carry).length;
 
@@ -183,12 +218,12 @@ export function vHome() {
       <div><p class="kicker">${L_ < -0.005 ? L('Over plan', 'Por encima del plan') : L('Left to assign', 'Por asignar')} · ${kLabel(cur)}</p><div class="big${L_ < -0.005 ? ' neg' : ''}">${fm(Math.abs(L_))}</div><p class="say">${Math.abs(L_) < 0.005 ? say : `<b class="mv">${fm(Math.abs(L_))}</b> ${say}`}</p></div>
       <div class="figs">
         <div class="fig"><b>${fm(T.income)}</b><span>${L('Income', 'Ingresos')} · ${npc} ${plural(npc, 'paycheck', 'paychecks', 'cobro', 'cobros')}</span></div>
-        <div class="fig"><b>${fm(T.plan)}</b><span>${L('Planned', 'Previsto')} · ${m.expenses.length} ${L('items', 'partidas')}</span></div>
+        <div class="fig"><b>${fm(T.plan)}</b><span>${L('Planned', 'Previsto')} · ${m.expenses.length} ${pluralWord(m.expenses.length, 'item')}</span></div>
         <div class="fig"><b>${fm(T.act + T.loose)}</b><span>${L('Spent so far', 'Gastado hasta ahora')}${T.loose > 0.004 ? ` · ${L('incl.', 'incl.')} ${fm(T.loose)} ${L('unbudgeted', 'sin partida')}` : ` · ${T.nAct} ${L('of', 'de')} ${m.expenses.length}`}</span></div>
         <div class="fig"><b class="${T.unassigned > 0.005 ? 'warn' : ''}">${fm(Math.max(0, T.unassigned))}</b><span>${L('Not on a paycheck yet', 'Sin cobro asignado')}</span></div>
       </div>
     </section>
-    ${extraChecks(S, cur, 1).map((x) => `<p class="xnote">${L(`<b>${esc(x.i.name)} pays ${x.c} times this month</b>, ${fm(x.extra)} more than usual. Good time to put it toward savings or a debt.`, `<b>${esc(x.i.name)} paga ${x.c} veces este mes</b>, ${fm(x.extra)} más de lo habitual. Buen momento para ahorrar o pagar una deuda.`)}</p>`).join('')}
+    ${extraChecks(S, cur, 1).map((x) => `<p class="xnote">${L('<b>{name} pays {c} times this month</b>, {extra} more than usual. Good time to put it toward savings or a debt.', '<b>{name} paga {c} veces este mes</b>, {extra} más de lo habitual. Buen momento para ahorrar o pagar una deuda.', { name: esc(x.i.name), c: x.c, extra: fm(x.extra) })}</p>`).join('')}
     ${dueSoon(T)}${lateBox(T)}
     <section class="moneybar rise" aria-label="${L('Where this month’s money goes', 'A dónde va el dinero este mes')}">
       <div class="mbar" id="mbar">${bar}</div>

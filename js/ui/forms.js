@@ -1,16 +1,16 @@
 /* Modals & forms: Income, Expense, Unified Purchase Log, Touch Paycheck Assign, Daily, Wrap-Up, Settings */
-import { CAT_COL, EXP_F, FONTS, GOALS, INC_F, PALETTES, SHAPES } from '../constants.js';
+import { CAT_COL, CURRENCIES, EXP_F, FONTS, GOALS, INC_F, LANGUAGES, PALETTES, SHAPES } from '../constants.js';
 import { exportModal, importModal, openBackup, saveBackup } from '../backup.js';
 import {
-  addM, catOpt, dim, ds, ensureFontLoaded, esc, fm, fqExp, fqInc, getLang, getToday,
-  getTodayStr, kLabel, kp, L, lDate, mName, numOrNull, opts, pd, r2, rcN, sDate, setLocale, tc, uid,
+  addM, catOpt, currencyLocale, dim, ds, ensureFontLoaded, esc, fm, fqExp, fqInc, getLang, getToday,
+  getTodayStr, kLabel, kp, L, lDate, mName, moN, nf, numOrNull, opts, pd, pluralWord, r2, rcN, sDate, setLocale, tc, uid,
 } from '../i18n.js';
 import {
   actv, asgOf, cashflow, catColor, cfStart, dailyMap, dcDef, dcName, dcOf, debtStart,
   ensureMonth, evalAmountExpr, extraChecks, fund, fundStart, getMonth, goalProgress,
   hasData, limitState, lineName, linkSid, nEntries, paychecks, pcName, planned, suggestCore, totals,
 } from '../math.js';
-import { findDaily, rcField, rcSave, rcThumb, rcViewer, wipeAllReceipts, wireRcField } from '../receipts.js';
+import { findDaily, rcField, rcSave, rcStats, rcThumb, rcViewer, wireRcField } from '../receipts.js';
 import { newDailyLine } from '../seed.js';
 import { Store } from '../storage.js';
 import { closeModal, confirmDialog, openModal } from './modal.js';
@@ -44,9 +44,44 @@ export function wireShow(d, sel, attr) {
   return f;
 }
 
-/* Live inline arithmetic preview (e.g. "48.50 / 2" -> "= $24.25") */
+/* Live inline arithmetic preview + touch-friendly operator chips (+ − × ÷ =) for mobile decimal keyboards */
 export function wireMathInput(inp, prevEl) {
   if (!inp || !prevEl) return;
+  const wrap = inp.closest('.math-wrap');
+  if (wrap && !wrap.querySelector('.math-ops')) {
+    const ops = document.createElement('div');
+    ops.className = 'math-ops';
+    ops.setAttribute('aria-label', L('Math shortcuts', 'Operadores matemáticos'));
+    ops.innerHTML = [
+      ['+', '+'], ['-', '−'], ['*', '×'], ['/', '÷'], ['=', '='],
+    ].map(([op, sym]) => `<button type="button" tabindex="-1" class="${op === '=' ? 'eq' : ''}" data-mop="${op}">${sym}</button>`).join('');
+    ops.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) e.preventDefault();
+    });
+    ops.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mop]');
+      if (!btn) return;
+      const op = btn.dataset.mop;
+      if (op === '=') {
+        const res = evalAmountExpr(inp.value);
+        if (res.ok && res.value > 0) {
+          inp.value = String(res.value);
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        inp.focus();
+        return;
+      }
+      const start = inp.selectionStart ?? inp.value.length;
+      const end = inp.selectionEnd ?? inp.value.length;
+      const val = inp.value;
+      inp.value = val.slice(0, start) + op + val.slice(end);
+      const pos = start + op.length;
+      try { inp.setSelectionRange(pos, pos); } catch {}
+      inp.focus();
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    prevEl.after(ops);
+  }
   const update = () => {
     const raw = inp.value.trim();
     if (!raw) { prevEl.hidden = true; return; }
@@ -71,15 +106,16 @@ export function parseAmountField(raw) {
 }
 
 export function limitMsg(x) {
+  const vars = { emoji: x.dc.emoji, cat: dcName(x.dc, getLang()), over: fm(x.sp - x.lim), lim: fm(x.lim), pct: Math.round(x.pct) };
   return x.lvl === 'over'
-    ? L(`${x.dc.emoji} ${dcName(x.dc, getLang())}: ${fm(x.sp - x.lim)} over your ${fm(x.lim)} limit`, `${x.dc.emoji} ${dcName(x.dc, getLang())}: ${fm(x.sp - x.lim)} por encima de tu límite de ${fm(x.lim)}`)
-    : L(`${x.dc.emoji} ${dcName(x.dc, getLang())}: ${Math.round(x.pct)}% of your ${fm(x.lim)} limit`, `${x.dc.emoji} ${dcName(x.dc, getLang())}: ${Math.round(x.pct)}% de tu límite de ${fm(x.lim)}`);
+    ? L('{emoji} {cat}: {over} over your {lim} limit', '{emoji} {cat}: {over} por encima de tu límite de {lim}', vars)
+    : L('{emoji} {cat}: {pct}% of your {lim} limit', '{emoji} {cat}: {pct}% de tu límite de {lim}', vars);
 }
 
 export function linkText(k, catId) {
   const sid = linkSid(Store.S, k, catId);
   const n = sid && lineName(Store.S, k, sid);
-  return n ? L(`Counts toward “${n}”`, `Cuenta para “${n}”`) : L('Not counted toward a budget line', 'No cuenta para ninguna partida');
+  return n ? L('Counts toward “{name}”', 'Cuenta para “{name}”', { name: n }) : L('Not counted toward a budget line', 'No cuenta para ninguna partida');
 }
 
 export function catChips(sel, name) {
@@ -144,7 +180,7 @@ export function makeFav(id) {
   Store.checkpoint();
   fv.push({ id: uid(), cat: x.cat, amt: r2(x.amt), note: x.note || '' });
   Store.commit();
-  Store.toast(L(`⭐ Saved “${x.note || dcName(dcOf(Store.S, x.cat), lang)}” as a favorite.`, `⭐ “${x.note || dcName(dcOf(Store.S, x.cat), lang)}” guardado como favorito.`), true);
+  Store.toast(L('⭐ Saved “{name}” as a favorite.', '⭐ “{name}” guardado como favorito.', { name: x.note || dcName(dcOf(Store.S, x.cat), lang) }), true);
 }
 
 export function useFav(fid, date) {
@@ -175,6 +211,7 @@ export function carryOver(k = Store.cur, { autoSuggest = false } = {}) {
       const c = JSON.parse(JSON.stringify(e));
       c.actual = null;
       c.paid = false;
+      delete c.paidDates;
       c.log = [];
       delete c.rc;
       m.expenses.push(c);
@@ -189,8 +226,8 @@ export function carryOver(k = Store.cur, { autoSuggest = false } = {}) {
   Store.commit();
   Store.toast(
     n
-      ? L(`Carried ${n} recurring item${n > 1 ? 's' : ''} from ${kLabel(prev)}.`, `Se copiaron ${n} elemento${n > 1 ? 's' : ''} recurrente${n > 1 ? 's' : ''} de ${kLabel(prev)}.`)
-      : L(`Everything recurring from ${kLabel(prev)} is already here.`, `Todo lo recurrente de ${kLabel(prev)} ya está aquí.`),
+      ? L('Carried {n} recurring {word} from {m}.', 'Se copiaron {n} {word} recurrentes de {m}.', { n, word: pluralWord(n, 'item'), m: kLabel(prev) })
+      : L('Everything recurring from {m} is already here.', 'Todo lo recurrente de {m} ya está aquí.', { m: kLabel(prev) }),
     n > 0
   );
   return n;
@@ -220,7 +257,7 @@ export function askDelete(list, sid, name) {
     removeItem(list, sid, scope);
     closeModal();
     Store.commit();
-    Store.toast(L(`Deleted “${name}”.`, `Se eliminó “${name}”.`), true);
+    Store.toast(L('Deleted “{name}”.', 'Se eliminó “{name}”.', { name }), true);
   };
   if (Store.laterHas(sid, list)) {
     openModal(
@@ -391,9 +428,17 @@ export function expenseModal(sid, cat) {
           const need = Math.max(0, a - (+fb || 0));
           d.querySelector('#fundnote').textContent = need < 0.005
             ? L('Fully funded. Nothing to set aside until it’s paid.', 'Totalmente cubierto. No hace falta apartar nada hasta pagarlo.')
-            : L(`Sets aside ${fm(need / (ff.left + 1))} a month for ${ff.left + 1} month${ff.left ? 's' : ''} to reach ${fm(a)} by ${lDate(ff.due)}.`, `Aparta ${fm(need / (ff.left + 1))} al mes durante ${ff.left + 1} mes${ff.left ? 'es' : ''} para llegar a ${fm(a)} el ${lDate(ff.due)}.`);
+            : L('Sets aside {per} a month for {mo} to reach {total} by {due}.', 'Aparta {per} al mes durante {mo} para llegar a {total} el {due}.', {
+              per: fm(need / (ff.left + 1)),
+              mo: moN(ff.left + 1),
+              total: fm(a),
+              due: lDate(ff.due),
+            });
         } else {
-          d.querySelector('#fundnote').textContent = L(`Sets aside ${fm(a / t)} each month so the full ${fm(a)} is ready by the due date.`, `Aparta ${fm(a / t)} cada mes para tener los ${fm(a)} listos en la fecha de pago.`);
+          d.querySelector('#fundnote').textContent = L('Sets aside {per} each month so the full {total} is ready by the due date.', 'Aparta {per} cada mes para tener los {total} listos en la fecha de pago.', {
+            per: fm(a / t),
+            total: fm(a),
+          });
         }
       };
       const lab = () => {
@@ -551,7 +596,7 @@ export function logModal(sid) {
         const p = planned(S, e, cur, Store.memo);
         const sp = actv(S, e, cur, Store.memo) || 0;
         const left = r2(p - sp);
-        d.querySelector('#lsum').innerHTML = `${L('Spent', 'Gastado')} <b>${fm(sp)}</b> ${L('of', 'de')} ${fm(p)} · ${left >= 0 ? `<span class="ok">${fm(left)} ${L('left', 'disponible')}</span>` : `<span class="bad">${fm(-left)} ${L('over', 'de más')}</span>`}${e.actual != null && !nEntries(S, e, cur, Store.memo) ? ` · ${L(`your typed actual of ${fm(e.actual)} will be replaced by the log`, `el real que escribiste (${fm(e.actual)}) se reemplazará por el registro`)}` : ''}`;
+        d.querySelector('#lsum').innerHTML = `${L('Spent', 'Gastado')} <b>${fm(sp)}</b> ${L('of', 'de')} ${fm(p)} · ${left >= 0 ? `<span class="ok">${fm(left)} ${L('left', 'disponible')}</span>` : `<span class="bad">${fm(-left)} ${L('over', 'de más')}</span>`}${e.actual != null && !nEntries(S, e, cur, Store.memo) ? ` · ${L('your typed actual of {amt} will be replaced by the log', 'el real que escribiste ({amt}) se reemplazará por el registro', { amt: fm(e.actual) })}` : ''}`;
         const dl = (m.daily || []).filter((x) => linkSid(S, cur, x.cat) === e.sid).map((x) => ({ ...x, daily: true }));
         const Lg = [...(e.log || []), ...dl].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
         d.querySelector('#ll').innerHTML = Lg.length
@@ -614,7 +659,7 @@ export function assignModal(sid) {
   if (!it) return;
   const e = it.e;
   if (it.covered) {
-    Store.toast(L(`“${e.name}” is set aside from ${kLabel(addM(cur, -1))}’s paychecks. Edit the bill to change that.`, `“${e.name}” se aparta de los ingresos de ${kLabel(addM(cur, -1))}. Edita el pago para cambiarlo.`));
+    Store.toast(L('“{name}” is set aside from {m}’s paychecks. Edit the bill to change that.', '“{name}” se aparta de los ingresos de {m}. Edita el pago para cambiarlo.', { name: e.name, m: kLabel(addM(cur, -1)) }));
     return;
   }
   const pcs = T.pcs.filter((p) => p.amount > 0);
@@ -644,7 +689,7 @@ export function assignModal(sid) {
 
   openModal(
     `<h2 id="dlgTitle">${L('Pay', 'Pagar')} “${esc(itTitle)}” ${L('from…', 'con…')}</h2>
-     <p class="mute" style="margin:0">${it.virtual ? L(`${fm(need)} to set aside now for ${kLabel(it.nk)}`, `${fm(need)} para apartar ahora para ${kLabel(it.nk)}`) + (it.dates[0] ? ' · ' + L('due', 'vence') + ' ' + sDate(it.dates[0]) : '') : `${fm(need)} ${L('planned this month', 'previsto este mes')}${dates.length ? ' · ' + L('due', 'vence') + ' ' + dates.map(sDate).join(L(' & ', ' y ')) : ''}`}</p>
+     <p class="mute" style="margin:0">${it.virtual ? L('{amt} to set aside now for {m}', '{amt} para apartar ahora para {m}', { amt: fm(need), m: kLabel(it.nk) }) + (it.dates[0] ? ' · ' + L('due', 'vence') + ' ' + sDate(it.dates[0]) : '') : `${fm(need)} ${L('planned this month', 'previsto este mes')}${dates.length ? ' · ' + L('due', 'vence') + ' ' + dates.map(sDate).join(L(' & ', ' y ')) : ''}`}</p>
      <div style="margin-top:12px"><span class="tlab">${L('One-tap assign full amount', 'Asignar el total con un toque')}</span><div class="qmove">${pills}</div></div>
      <details style="margin-top:8px"${Object.keys(mine).filter((k) => +mine[k] > 0).length > 1 ? ' open' : ''}><summary>${L('Split across multiple paychecks', 'Dividir entre varios cobros')}</summary><div class="alist">${rows}</div></details>
      <p id="asum" style="margin:10px 0 0"></p>
@@ -679,7 +724,7 @@ export function assignModal(sid) {
       d.querySelectorAll('[data-qpc]').forEach((b) => (b.onclick = () => {
         ins.forEach((i) => (i.value = i.dataset.key === b.dataset.qpc ? need.toFixed(2) : ''));
         saveAll();
-        Store.toast(L(`Assigned “${itTitle}” to ${b.querySelector('span').textContent}.`, `“${itTitle}” asignado a ${b.querySelector('span').textContent}.`), true);
+        Store.toast(L('Assigned “{name}” to {pc}.', '“{name}” asignado a {pc}.', { name: itTitle, pc: b.querySelector('span').textContent }), true);
       }));
 
       d.querySelector('#a50').onclick = () => {
@@ -804,20 +849,20 @@ export function wrapUpModal() {
 
     const unpaidHtml = unpaid.length
       ? `<ul class="wrap-list">${unpaid.map((e) => `<li><span><b>${esc(e.name)}</b> <span class="mute">· ${fm(actv(S, e, prev, Store.memo) ?? planned(S, e, prev, Store.memo))}</span></span><button type="button" class="btn small" data-wpaid="${esc(e.sid)}">${L('Mark paid', 'Marcar pagado')}</button></li>`).join('')}</ul>`
-      : `<p class="ok" style="margin:0">✓ ${L(`Every bill in ${kLabel(prev)} is marked paid.`, `Todos los pagos de ${kLabel(prev)} están marcados como pagados.`)}</p>`;
+      : `<p class="ok" style="margin:0">✓ ${L('Every bill in {m} is marked paid.', 'Todos los pagos de {m} están marcados como pagados.', { m: kLabel(prev) })}</p>`;
 
-    d.innerHTML = `<h2 id="dlgTitle">✨ ${L(`Kick off ${kLabel(cur)}`, `Preparar ${kLabel(cur)}`)}</h2>
-      <p class="mute" style="margin:0 0 14px">${L(`Review ${kLabel(prev)} and set up ${kLabel(cur)} in one quick pass.`, `Revisa ${kLabel(prev)} y prepara ${kLabel(cur)} en un solo paso.`)}</p>
+    d.innerHTML = `<h2 id="dlgTitle">✨ ${L('Kick off {m}', 'Preparar {m}', { m: kLabel(cur) })}</h2>
+      <p class="mute" style="margin:0 0 14px">${L('Review {prev} and set up {cur} in one quick pass.', 'Revisa {prev} y prepara {cur} en un solo paso.', { prev: kLabel(prev), cur: kLabel(cur) })}</p>
       <div class="setbody">
         <section class="wrap-sec">
-          <h3>1. ${L(`Unpaid bills in ${kLabel(prev)}`, `Pagos pendientes en ${kLabel(prev)}`)}</h3>
+          <h3>1. ${L('Unpaid bills in {m}', 'Pagos pendientes en {m}', { m: kLabel(prev) })}</h3>
           ${unpaidHtml}
           <p class="mute" style="margin:0;font-size:13.5px">${L('Income', 'Ingresos')}: <b>${fm(prevT.income)}</b> · ${L('Spent', 'Gastado')}: <b>${fm(prevT.act + prevT.loose)}</b></p>
         </section>
         <section class="wrap-sec">
-          <h3>2. ${L(`Starting checking balance for ${kLabel(cur)}`, `Saldo inicial en cuenta para ${kLabel(cur)}`)}</h3>
+          <h3>2. ${L('Starting checking balance for {m}', 'Saldo inicial en cuenta para {m}', { m: kLabel(cur) })}</h3>
           <label>${L('Checking balance on the 1st', 'Saldo el día 1')}<input id="wbal" type="number" step="0.01" inputmode="decimal" value="${curM.startBal != null ? curM.startBal : (projEnd != null ? projEnd.toFixed(2) : '')}" placeholder="0.00"></label>
-          ${extras.length ? `<p class="ok" style="margin:0;font-size:14px">🎉 ${extras.map((x) => L(`${esc(x.i.name)} pays ${x.c} times in ${kLabel(cur)} (+${fm(x.extra)} extra!)`, `${esc(x.i.name)} paga ${x.c} veces en ${kLabel(cur)} (+${fm(x.extra)} extra)`)).join(' ')}</p>` : ''}
+          ${extras.length ? `<p class="ok" style="margin:0;font-size:14px">🎉 ${extras.map((x) => L('{name} pays {c} times in {m} (+{extra} extra!)', '{name} paga {c} veces en {m} (+{extra} extra)', { name: esc(x.i.name), c: x.c, m: kLabel(cur), extra: fm(x.extra) })).join(' ')}</p>` : ''}
         </section>
         <section class="wrap-sec">
           <h3>3. ${L('Carry over recurring items', 'Copiar elementos recurrentes')}</h3>
@@ -827,7 +872,7 @@ export function wrapUpModal() {
       <div class="actions" style="margin-top:16px">
         <span class="sp"></span>
         <button type="button" class="btn ghost" data-close>${L('Close', 'Cerrar')}</button>
-        <button type="button" class="btn primary" id="wgo">${L(`Set up ${kLabel(cur)}`, `Preparar ${kLabel(cur)}`)}</button>
+        <button type="button" class="btn primary" id="wgo">${L('Set up {m}', 'Preparar {m}', { m: kLabel(cur) })}</button>
       </div>`;
 
     d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = closeModal));
@@ -861,8 +906,13 @@ export function registerSettingsHooks(hooks) {
 }
 
 export function lookPickers(st) {
-  return `<div class="setgrp"><span class="tlab">${L('Language', 'Idioma')}</span><div class="seg" role="group">${[['en', 'English'], ['es', 'Español']].map(([k, l]) => `<button type="button" data-set="lang" data-v="${k}" aria-pressed="${st.lang === k}">${l}</button>`).join('')}</div></div>
-  <div class="setgrp"><span class="tlab">${L('Currency', 'Moneda')}</span><div class="seg" role="group">${[['USD', '$ USD'], ['EUR', '€ EUR']].map(([k, l]) => `<button type="button" data-set="currency" data-v="${k}" aria-pressed="${st.currency === k}">${l}</button>`).join('')}</div></div>
+  const lang = getLang();
+  const curOpts = CURRENCIES.map((c) => {
+    const sample = nf(currencyLocale(lang, c.code), c.code, {}).format(1234.5);
+    return `<option value="${c.code}"${st.currency === c.code ? ' selected' : ''}>${esc(c.sym)} ${c.code} — ${esc(L(c.en, c.es))} (${esc(sample)})</option>`;
+  }).join('');
+  return `<div class="setgrp"><span class="tlab">${L('Language', 'Idioma')}</span><div class="seg" role="group">${Object.entries(LANGUAGES).map(([k, info]) => `<button type="button" data-set="lang" data-v="${k}" aria-pressed="${st.lang === k}">${esc(info.name)}</button>`).join('')}</div></div>
+  <div class="setgrp"><span class="tlab">${L('Currency', 'Moneda')}</span><select class="cursel" data-set-sel="currency" aria-label="${L('Currency', 'Moneda')}">${curOpts}</select></div>
   <div class="setgrp"><span class="tlab">${L('Color theme', 'Tema de color')}</span><div class="pals">${Object.entries(PALETTES).map(([k, p]) => `<button type="button" class="pal" data-set="palette" data-v="${k}" aria-pressed="${st.palette === k}" style="--a:${p[2]};--b:${p[3]}"><i></i><span>${L(p[0], p[1])}</span></button>`).join('')}</div></div>
   <div class="setgrp"><span class="tlab">${L('Light or dark', 'Claro u oscuro')}</span><div class="seg" role="group">${[['auto', L('Match device', 'Según el dispositivo')], ['light', L('Light', 'Claro')], ['dark', L('Dark', 'Oscuro')]].map(([k, l]) => `<button type="button" data-set="theme" data-v="${k}" aria-pressed="${st.theme === k}">${l}</button>`).join('')}</div></div>
   <div class="setgrp"><span class="tlab">${L('Type style', 'Tipografía')}</span><div class="seg fonts" role="group">${Object.entries(FONTS).map(([k, f]) => `<button type="button" data-set="font" data-v="${k}" aria-pressed="${st.font === k}" style="font-family:${esc(f[2])}">${L(f[0], f[1])}</button>`).join('')}</div></div>
@@ -877,11 +927,23 @@ export function wireLook(d, after) {
     Store.commit();
     after();
   }));
+  d.querySelectorAll('[data-set-sel]').forEach((sel) => (sel.onchange = () => {
+    Store.S.settings[sel.dataset.setSel] = sel.value;
+    if (sel.dataset.setSel === 'currency' || sel.dataset.setSel === 'lang') setLocale(Store.S.settings);
+    applyLook();
+    Store.commit();
+    after();
+  }));
 }
 
 function lineOpts(sel, none) {
   const its = getMonth(Store.S, Store.cur).expenses;
   return `<option value="">${esc(none)}</option>` + its.map((e) => `<option value="${esc(e.sid)}"${e.sid === sel ? ' selected' : ''}>${esc(e.name)} · ${esc(tc(e.cat))}</option>`).join('');
+}
+
+function fmtBytes(bytes) {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 export function settingsModal(initialTab) {
@@ -906,7 +968,7 @@ export function settingsModal(initialTab) {
       const nolines = !getMonth(S, cur).expenses.length;
       body = `<p class="mute" style="margin:0 0 12px;font-size:14px">${L('Daily expenses count toward a budget line, so planned vs. spent stays accurate. Pick your main day-to-day line, or point individual categories (like Groceries) to their own line.', 'Los gastos diarios cuentan para una partida del presupuesto, así lo previsto y lo gastado cuadran. Elige tu partida principal o apunta cada categoría a la suya.')}</p>
         <label class="setrow"><b>${L('Daily expenses count toward', 'Los gastos diarios cuentan para')}</b><select id="dline">${lineOpts(st.dailyLine, L('Nothing: track them separately', 'Nada: llevarlos aparte'))}</select></label>
-        ${nolines ? `<p class="note">${L(`${kLabel(cur)} has no budget lines yet.`, `${kLabel(cur)} todavía no tiene partidas.`)} <button type="button" class="link" id="mkline" style="color:var(--acc)">${L('+ Create “Daily spending”', '+ Crear “Gastos diarios”')}</button></p>` : !st.dailyLine ? `<p class="note"><button type="button" class="link" id="mkline" style="color:var(--acc)">${L('+ Create a “Daily spending” line', '+ Crear una partida “Gastos diarios”')}</button></p>` : ''}
+        ${nolines ? `<p class="note">${L('{m} has no budget lines yet.', '{m} todavía no tiene partidas.', { m: kLabel(cur) })} <button type="button" class="link" id="mkline" style="color:var(--acc)">${L('+ Create “Daily spending”', '+ Crear “Gastos diarios”')}</button></p>` : !st.dailyLine ? `<p class="note"><button type="button" class="link" id="mkline" style="color:var(--acc)">${L('+ Create a “Daily spending” line', '+ Crear una partida “Gastos diarios”')}</button></p>` : ''}
         <h3 class="seth">${L('Daily categories', 'Categorías diarias')}</h3>
         <p class="mute" style="margin:-6px 0 0;font-size:13px">${L('Emoji · color · name · budget line · monthly limit (alerts at 80% and 100%)', 'Emoji · color · nombre · partida · límite mensual (avisos al 80% y 100%)')}</p>
         <div class="dcedit">${st.dcats.map((dc) => `<div class="dcrow" data-dc="${esc(dc.id)}"><input class="emo" maxlength="4" value="${esc(dc.emoji)}" aria-label="Emoji" data-dce="emoji"><input type="color" value="${esc(dc.color)}" aria-label="Color" data-dce="color"><input value="${esc(dcName(dc, lang))}" maxlength="30" aria-label="${L('Name', 'Nombre')}" data-dce="name"><select data-dce="link" aria-label="${L('Counts toward', 'Cuenta para')}">${lineOpts(dc.link, L('Same as above', 'Igual que arriba'))}</select><input data-dce="limit" type="number" min="0" step="1" inputmode="decimal" value="${+dc.limit > 0 ? esc(dc.limit) : ''}" placeholder="${L('No limit', 'Sin límite')}" aria-label="${L('Monthly limit', 'Límite mensual')}">${usedD.has(dc.id) || st.dcats.length < 2 ? '<span></span>' : `<button type="button" class="link rmx" data-rmdc="${esc(dc.id)}" aria-label="${L('Remove', 'Quitar')}">×</button>`}</div>`).join('')}</div>
@@ -923,20 +985,26 @@ export function settingsModal(initialTab) {
         <div class="tchips">${Object.entries(GOALS).map(([k, g]) => `<button type="button" class="tchip" data-goal="${k}" aria-pressed="${st.goals.includes(k)}">${g[0]} ${L(g[1], g[2])}</button>`).join('')}</div>`;
     } else {
       const instEvt = runtimeHooks.getInstEvt();
+      const jsonBytes = JSON.stringify(S).length;
+      const lastBk = st.lastBackupAt ? lDate(st.lastBackupAt) : L('Never', 'Nunca');
       body = `<p class="syncnote"><span class="sync" data-s="${Store.storageError ? 'error' : 'local'}">📱 ${L('Saved on this device', 'Guardado en este dispositivo')}</span> ${L('Everything saves locally in this browser and works offline. Nothing is sent anywhere. To move your budget to another device, save a backup file here and open it there.', 'Todo se guarda localmente en este navegador y funciona sin conexión. No se envía a ningún sitio. Para mover tu presupuesto a otro dispositivo, guarda una copia aquí y ábrela allí.')}</p>
         ${runtimeHooks.isHosted() && !runtimeHooks.isInstalled() ? `<div class="savebox"><h3 class="seth">📱 ${L('Install it like an app', 'Instálala como una app')}</h3>
         <p class="mute">${L('Get an icon on your home screen. It opens full screen, works offline and keeps your data on this device.', 'Ten un icono en tu pantalla de inicio. Se abre a pantalla completa, funciona sin conexión y guarda tus datos en este dispositivo.')}</p>
         ${instEvt ? `<div class="actions" style="margin-top:8px"><button class="btn primary" id="sinst">📲 ${L('Install app', 'Instalar app')}</button></div>` : `<p class="insthow">${/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document ? L('In Safari, tap <b>Share</b> <span aria-hidden="true">⬆</span> and then <b>Add to Home Screen</b>.', 'En Safari, toca <b>Compartir</b> <span aria-hidden="true">⬆</span> y luego <b>Añadir a pantalla de inicio</b>.') : L('In Chrome or Edge, open the browser menu <b>⋮</b> and choose <b>Install app</b> or <b>Add to Home screen</b>.', 'En Chrome o Edge, abre el menú del navegador <b>⋮</b> y elige <b>Instalar app</b> o <b>Añadir a pantalla de inicio</b>.')}</p>`}</div>` : ''}
         <div class="savebox"><h3 class="seth">💾 ${L('Full backup (with receipts)', 'Copia completa (con recibos)')}</h3>
         <p class="mute">${L('One JSON file containing every month, setting, and receipt photo. Open it on any device to restore.', 'Un archivo JSON con todos los meses, ajustes y fotos de recibos. Ábrelo en cualquier dispositivo para restaurar.')}</p>
-        <div class="actions" style="margin-top:8px"><button class="btn primary" id="sbk">💾 ${L('Save backup file', 'Guardar copia')}</button><button class="btn" id="sopen">📂 ${L('Open backup file', 'Abrir copia')}</button></div></div>
+        <div class="storstat">
+          <div><b>${esc(lastBk)}</b><span>${L('Last backup', 'Última copia')}</span></div>
+          <div><b id="storUsage">${fmtBytes(jsonBytes)}</b><span id="storSub">${L('Budget data · checking receipts…', 'Datos del presupuesto · comprobando recibos…')}</span></div>
+        </div>
+        <div class="actions" style="margin-top:10px"><button class="btn primary" id="sbk">💾 ${L('Save backup file', 'Guardar copia')}</button><button class="btn" id="sopen">📂 ${L('Open backup file', 'Abrir copia')}</button></div></div>
         <h3 class="seth">${L('Spreadsheet & setup', 'Hoja de cálculo y configuración')}</h3>
         <div class="actions" style="margin-top:0"><button class="btn" id="sexp">${L('Export CSV', 'Exportar CSV')}</button><button class="btn" id="simp">${L('Import CSV', 'Importar CSV')}</button><button class="btn" id="sob">✨ ${L('Run setup again', 'Repetir la configuración')}</button></div>
-        <div class="actions"><button class="btn danger" id="clrM">${L('Clear', 'Borrar')} ${kLabel(cur)}</button><button class="btn danger" id="clrA">${L('Delete everything', 'Borrar todo')}</button></div>`;
+        <div class="actions"><button class="btn danger" id="clrM">${L('Clear {m}', 'Borrar {m}', { m: kLabel(cur) })}</button><button class="btn danger" id="clrA">${L('Delete everything', 'Borrar todo')}</button></div>`;
     }
 
     d.innerHTML = `<h2 id="dlgTitle">${L('Settings', 'Ajustes')}</h2>
-      <div class="fchips settabs" role="tablist">${tabs.map(([k, l]) => `<button class="fchip" role="tab" data-st="${k}" aria-pressed="${setTab === k}">${l}</button>`).join('')}</div>
+      <div class="fchips settabs" role="tablist">${tabs.map(([k, l]) => `<button class="fchip" role="tab" data-st="${k}" aria-selected="${setTab === k}">${l}</button>`).join('')}</div>
       <div class="setbody">${body}</div>
       <div class="actions"><span class="sp"></span><button class="btn primary" data-close>${L('Done', 'Listo')}</button></div>`;
 
@@ -952,7 +1020,7 @@ export function settingsModal(initialTab) {
         const dc = st.dcats.find((x) => x.id === inp.closest('[data-dc]').dataset.dc);
         const f = inp.dataset.dce;
         Store.checkpoint();
-        if (f === 'name') { const v = inp.value.trim(); dc.name = !v || (dcDef(dc.id) && v === dcDef(dc.id)[lang]) ? null : v; }
+        if (f === 'name') { const v = inp.value.trim(); dc.name = !v || (dcDef(dc.id) && v === (dcDef(dc.id)[lang] || dcDef(dc.id).en)) ? null : v; }
         else if (f === 'link') dc.link = inp.value || null;
         else if (f === 'limit') dc.limit = +inp.value > 0 ? r2(inp.value) : null;
         else dc[f] = inp.value.trim() || dc[f];
@@ -982,6 +1050,16 @@ export function settingsModal(initialTab) {
       d.querySelectorAll('[data-goal]').forEach((b) => (b.onclick = () => { const g = b.dataset.goal; st.goals = st.goals.includes(g) ? st.goals.filter((x) => x !== g) : [...st.goals, g]; Store.commit(); draw(d); }));
     }
     if (setTab === 'data') {
+      const jsonBytes = JSON.stringify(S).length;
+      rcStats().then(({ count, bytes }) => {
+        const u = q('#storUsage');
+        const sub = q('#storSub');
+        if (!u || !sub || !u.isConnected) return;
+        u.textContent = fmtBytes(jsonBytes + bytes);
+        sub.textContent = count
+          ? L('Budget {b} · {rc} ({r})', 'Presupuesto {b} · {rc} ({r})', { b: fmtBytes(jsonBytes), rc: rcN(count), r: fmtBytes(bytes) })
+          : L('Budget {b} · no receipts stored', 'Presupuesto {b} · sin recibos guardados', { b: fmtBytes(jsonBytes) });
+      }).catch(() => {});
       q('#sinst') && (q('#sinst').onclick = async () => {
         const e = runtimeHooks.getInstEvt();
         runtimeHooks.clearInstEvt();
@@ -993,28 +1071,28 @@ export function settingsModal(initialTab) {
         draw(d);
       });
       q('#sexp').onclick = exportModal;
-      q('#sbk').onclick = saveBackup;
+      q('#sbk').onclick = async () => { await saveBackup(); if (d.isConnected) draw(d); };
       q('#sopen').onclick = openBackup;
       q('#simp').onclick = importModal;
       q('#sob').onclick = () => { closeModal(); runtimeHooks.onRunSetup(); };
       q('#clrM').onclick = () => confirmDialog({
-        title: L(`Clear ${kLabel(cur)}?`, `¿Borrar ${kLabel(cur)}?`),
-        message: L(`All income, expenses, paycheck assignments, and daily spending in ${kLabel(cur)} will be removed.`, `Se eliminarán todos los ingresos, gastos, asignaciones y gastos diarios de ${kLabel(cur)}.`),
+        title: L('Clear {m}?', '¿Borrar {m}?', { m: kLabel(cur) }),
+        message: L('All income, expenses, paycheck assignments, and daily spending in {m} will be removed.', 'Se eliminarán todos los ingresos, gastos, asignaciones y gastos diarios de {m}.', { m: kLabel(cur) }),
         detail: L('Your other months stay untouched. You can undo right after.', 'Tus otros meses siguen intactos. Puedes deshacerlo justo después.'),
-        confirmLabel: L(`Clear ${kLabel(cur)}`, `Borrar ${kLabel(cur)}`),
+        confirmLabel: L('Clear {m}', 'Borrar {m}', { m: kLabel(cur) }),
         onConfirm: () => {
           Store.checkpoint();
           delete Store.S.months[cur];
           Store.commit();
-          Store.toast(L(`Cleared ${kLabel(cur)}.`, `Se borró ${kLabel(cur)}.`), true);
+          Store.toast(L('Cleared {m}.', 'Se borró {m}.', { m: kLabel(cur) }), true);
         },
       });
       q('#clrA').onclick = () => confirmDialog({
         title: L('Delete everything?', '¿Borrar todos los datos?'),
-        message: L('This permanently erases all months, favorites, daily links, and stored receipt photos on this device.', 'Esto borra todos los meses, favoritos, vínculos diarios y fotos de recibos guardados en este dispositivo.'),
-        detail: L('Tip: Save a backup file first if you might ever want this data again.', 'Consejo: Guarda una copia de seguridad antes si crees que podrías necesitar estos datos.'),
+        message: L('This erases all months, favorites, and daily links on this device.', 'Esto borra todos los meses, favoritos y vínculos diarios en este dispositivo.'),
+        detail: L('You can undo right after (receipts stay restorable until automatically cleaned up). Save a backup file first if you want a permanent copy.', 'Puedes deshacerlo justo después (los recibos siguen recuperables hasta limpiarse automáticamente). Guarda una copia antes si quieres conservarlos.'),
         confirmLabel: L('Delete everything', 'Borrar todo'),
-        onConfirm: async () => {
+        onConfirm: () => {
           Store.checkpoint();
           Store.S.months = {};
           Store.S.settings.dailyLine = null;
@@ -1022,7 +1100,6 @@ export function settingsModal(initialTab) {
           Store.S.settings.favs = [];
           Store.S.example = false;
           Store.S.seeded = true;
-          await wipeAllReceipts();
           Store.commit();
           Store.toast(L('All data deleted.', 'Se borraron todos los datos.'), true);
         },

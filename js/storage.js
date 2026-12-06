@@ -1,6 +1,6 @@
 /* Sync-ready StorageAdapter boundary + LocalStorageAdapter + app Store singleton */
 import {
-  DCAT_DEF, DEF_CATS, FONTS, FORECAST_SUBS, HUB_KEYS, LEGACY_TAB_MAP,
+  CURRENCY_CODES, DCAT_DEF, DEF_CATS, FONTS, FORECAST_SUBS, HUB_KEYS, LANGUAGES, LEGACY_TAB_MAP,
   PALETTES, PLAN_SUBS, SHAPES, STORAGE_KEY,
 } from './constants.js';
 import { getCurrentMonthKey, L, setLocale } from './i18n.js';
@@ -43,9 +43,13 @@ export function normalizeState(d) {
     lastCat: 'groceries',
     favs: [],
     privacy: false,
+    lastBackupAt: null,
+    backupSnoozeUntil: null,
   }, d.settings || {});
 
   const st = d.settings;
+  if (!LANGUAGES[st.lang]) st.lang = 'en';
+  if (!CURRENCY_CODES.includes(st.currency)) st.currency = 'USD';
   // Migrate legacy v1 flat `settings.tab` into v2 `hub` + sub-tab
   if (st.tab && !d.settings._v2Nav) {
     const mapped = LEGACY_TAB_MAP[st.tab];
@@ -82,6 +86,7 @@ export function normalizeState(d) {
     m.daily = Array.isArray(m.daily) ? m.daily : [];
     for (const e of m.expenses) {
       if (!Array.isArray(e.tags)) e.tags = [];
+      if (e.paidDates && !Array.isArray(e.paidDates)) delete e.paidDates;
       for (const c of [e.cat, ...e.tags]) if (c && !st.categories.includes(c)) st.categories.push(c);
     }
   }

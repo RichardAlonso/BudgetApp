@@ -1,8 +1,8 @@
-/* Backup JSON export/import, CSV import/export modals, and printable one-page summary */
+/* Backup JSON export/import, last-backup timestamp tracking, CSV import/export modals, printable summary */
 import { DEF_CATS } from './constants.js';
 import { fromCSV, toCSV } from './csv.js';
 import {
-  addM, dfmt, esc, fm, getLang, getTodayStr, kLabel, kp, L, lDate, mName, r2, rcN, sDate, setLocale, tc,
+  addM, dfmt, esc, fm, getLang, getTodayStr, kLabel, kp, L, lDate, mName, moN, r2, rcN, sDate, setLocale, tc,
 } from './i18n.js';
 import {
   dailyMap, dcName, dcOf, debtStart, getMonth, hasAny, monthlyAvg, payoff, pcName, planned, totals,
@@ -49,7 +49,10 @@ export async function saveBackup() {
     const p = await buildPayload(true);
     const name = `${L('budget-backup', 'copia-presupuesto')}-${getTodayStr()}.json`;
     await download(name, new Blob([JSON.stringify(p)], { type: 'application/json' }), 'application/json');
-    Store.toast(L(`Saved ${name}`, `Guardado ${name}`));
+    Store.S.settings.lastBackupAt = Date.now();
+    Store.S.settings.backupSnoozeUntil = null;
+    Store.commit();
+    Store.toast(L('Saved {name}', 'Guardado {name}', { name }));
   } catch {
     Store.toast(L('The download was cancelled or blocked.', 'La descarga se canceló o bloqueó.'));
   }
@@ -83,10 +86,11 @@ export function openBackup() {
     const nr = Object.keys(p.receipts || {}).length;
     openModal(
       `<h2 id="dlgTitle">📂 ${L('Open this backup?', '¿Abrir esta copia?')}</h2>
-       <p>${L(
-         `Saved ${lDate(p.savedAt || p.t)}: ${months.length} month${months.length === 1 ? '' : 's'} with data${nr ? `, ${rcN(nr)}` : ''}.`,
-         `Guardada el ${lDate(p.savedAt || p.t)}: ${months.length} mes${months.length === 1 ? '' : 'es'} con datos${nr ? `, ${rcN(nr)}` : ''}.`
-       )}</p>
+       <p>${L('Saved {date}: {mo} with data{rc}.', 'Guardada el {date}: {mo} con datos{rc}.', {
+         date: lDate(p.savedAt || p.t),
+         mo: moN(months.length),
+         rc: nr ? `, ${rcN(nr)}` : '',
+       })}</p>
        <p class="mute">${L('It replaces the budget that’s here now. You can undo right after.', 'Reemplaza el presupuesto que hay ahora. Puedes deshacerlo justo después.')}</p>
        <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary" id="bkgo">${L('Replace with backup', 'Reemplazar con la copia')}</button></div>`,
       (d) => {
@@ -114,7 +118,7 @@ export function exportModal() {
   openModal(
     `<h2 id="dlgTitle">${L('Export to CSV', 'Exportar a CSV')}</h2>
      <div class="choices">
-       <label><input type="radio" name="scope" value="month" checked> ${L(`${kLabel(cur)} only`, `Solo ${kLabel(cur)}`)}</label>
+       <label><input type="radio" name="scope" value="month" checked> ${L('{m} only', 'Solo {m}', { m: kLabel(cur) })}</label>
        <label><input type="radio" name="scope" value="all"> ${L('All months', 'Todos los meses')} (${all.length})</label>
      </div>
      <p class="mute" style="margin:0">${L('Opens in Excel, Google Sheets or Numbers. Keep it as a backup and import it here any time.', 'Se abre en Excel, Google Sheets o Numbers. Guárdalo como copia y vuelve a importarlo cuando quieras.')}</p>
@@ -132,7 +136,7 @@ export function exportModal() {
         const c = csv();
         try {
           await download(c.name, '\uFEFF' + c.text, 'text/csv;charset=utf-8');
-          Store.toast(L(`Saved ${c.name}`, `Guardado ${c.name}`));
+          Store.toast(L('Saved {name}', 'Guardado {name}', { name: c.name }));
         } catch {
           d.querySelector('details').open = true;
           Store.toast(L('The download was cancelled or blocked. You can copy the CSV below.', 'La descarga se canceló o bloqueó. Puedes copiar el CSV abajo.'));
@@ -182,8 +186,8 @@ function importChoice(data) {
   const ks = Object.keys(data.months).sort();
   const clash = ks.filter((k) => hasAny(S.months[k]));
   openModal(
-    `<h2 id="dlgTitle">${L(`Bring in ${data.count} items?`, `¿Importar ${data.count} elementos?`)}</h2>
-     <p class="mute" style="margin:0">${ks.length === 1 ? L(`The file covers ${kLabel(ks[0])}.`, `El archivo cubre ${kLabel(ks[0])}.`) : L(`The file covers ${ks.length} months, ${kLabel(ks[0])} to ${kLabel(ks[ks.length - 1])}.`, `El archivo cubre ${ks.length} meses, de ${kLabel(ks[0])} a ${kLabel(ks[ks.length - 1])}.`)}${clash.length ? ' ' + L(`You already have plans for ${clash.length} of them.`, `Ya tienes datos en ${clash.length} de ellos.`) : ''}</p>
+    `<h2 id="dlgTitle">${L('Bring in {n} items?', '¿Importar {n} elementos?', { n: data.count })}</h2>
+     <p class="mute" style="margin:0">${ks.length === 1 ? L('The file covers {m}.', 'El archivo cubre {m}.', { m: kLabel(ks[0]) }) : L('The file covers {mo}, {from} to {to}.', 'El archivo cubre {mo}, de {from} a {to}.', { mo: moN(ks.length), from: kLabel(ks[0]), to: kLabel(ks[ks.length - 1]) })}${clash.length ? ' ' + L('You already have plans for {n} of them.', 'Ya tienes datos en {n} de ellos.', { n: clash.length }) : ''}</p>
      <div class="choices">
        <label><input type="radio" name="mode" value="merge" checked><span><b>${L('Merge', 'Combinar')}</b><br><span class="mute">${L('Months in the file replace the same months here. Your other months stay.', 'Los meses del archivo reemplazan los mismos meses aquí. Tus otros meses se quedan.')}</span></span></label>
        <label><input type="radio" name="mode" value="replace"><span><b>${L('Replace everything', 'Reemplazar todo')}</b><br><span class="mute">${L('Delete all current data and use only the file.', 'Borra todos los datos actuales y usa solo el archivo.')}</span></span></label>
@@ -211,7 +215,7 @@ function importChoice(data) {
         if (!ks.includes(Store.cur)) Store.cur = ks[ks.length - 1];
         closeModal();
         Store.commit();
-        Store.toast(L(`Imported ${data.count} items.`, `Se importaron ${data.count} elementos.`), true);
+        Store.toast(L('Imported {n} items.', 'Se importaron {n} elementos.', { n: data.count }), true);
       };
     }
   );
@@ -259,14 +263,14 @@ export function summaryBody(k) {
 export function summaryModal() {
   const cur = Store.cur;
   if (!hasAny(getMonth(Store.S, cur))) {
-    Store.toast(L(`Nothing planned for ${kLabel(cur)} yet.`, `Aún no hay nada para ${kLabel(cur)}.`));
+    Store.toast(L('Nothing planned for {m} yet.', 'Aún no hay nada para {m}.', { m: kLabel(cur) }));
     return;
   }
   const body = summaryBody(cur);
   const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${L('Budget', 'Presupuesto')} ${kLabel(cur)}</title><style>body{margin:24px}${PS_CSS}</style></head><body>${body}</body></html>`;
   openModal(
     `<h2 id="dlgTitle">${L('One-page summary', 'Resumen de una página')}</h2>
-     <p class="mute" style="margin:0 0 12px">${L(`Paychecks, every expense with its due date and status, daily spending and your debts for ${kLabel(cur)}.`, `Cobros, cada gasto con su fecha y estado, gastos diarios y tus deudas de ${kLabel(cur)}.`)}</p>
+     <p class="mute" style="margin:0 0 12px">${L('Paychecks, every expense with its due date and status, daily spending and your debts for {m}.', 'Cobros, cada gasto con su fecha y estado, gastos diarios y tus deudas de {m}.', { m: kLabel(cur) })}</p>
      <div class="psprev"><style>${PS_CSS}</style>${body}</div>
      <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Close', 'Cerrar')}</button><button class="btn" id="psdl">${L('Download', 'Descargar')}</button><button class="btn primary" id="pspr">${L('Print', 'Imprimir')}</button></div>`,
     (d) => {
@@ -280,7 +284,7 @@ export function summaryModal() {
         const name = `budget-summary-${cur}.html`;
         try {
           await download(name, doc, 'text/html');
-          Store.toast(L(`Saved ${name}`, `Guardado ${name}`));
+          Store.toast(L('Saved {name}', 'Guardado {name}', { name }));
         } catch {
           Store.toast(L('The download was cancelled or blocked.', 'La descarga se canceló o bloqueó.'));
         }
