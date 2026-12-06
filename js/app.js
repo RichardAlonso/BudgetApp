@@ -2,6 +2,7 @@
 import { DAY, LANGUAGES } from './constants.js';
 import { exportBillsICS, exportModal, importModal, openBackup, saveBackup, summaryModal } from './backup.js';
 import { guessDailyCategory } from './csv.js';
+import { feedbackModal, flushFeedbackQueue } from './feedback.js';
 import {
   addM, ds, esc, fm, getCurrentMonthKey, getLang, getToday, getTodayStr,
   kLabel, kp, L, mk, mName, pd, pluralWord, r2, sDate, setLocale,
@@ -267,7 +268,9 @@ function renderHeader(T) {
     <button type="button" data-act="open-backup">📂 ${L('Open / restore', 'Abrir / restaurar')}</button>
     <hr>
     <button type="button" data-act="export-csv">⬇ ${L('Export CSV', 'Exportar CSV')}</button>
-    <button type="button" data-act="import-csv">⬆ ${L('Import CSV', 'Importar CSV')}</button>`;
+    <button type="button" data-act="import-csv">⬆ ${L('Import CSV', 'Importar CSV')}</button>
+    <hr>
+    <button type="button" data-act="feedback">💬 ${L('Send feedback', 'Enviar comentarios')}</button>`;
 
   /* 5-Hub Desktop Tabs */
   $('#tabs').innerHTML = HUBS().map(([k, l]) =>
@@ -453,6 +456,7 @@ document.addEventListener('click', (ev) => {
     case 'export-ics': exportBillsICS(3); break;
     case 'export-csv': exportModal(); break;
     case 'import-csv': importModal(); break;
+    case 'feedback': feedbackModal(); break;
     case 'save-backup': saveBackup(); break;
     case 'merge-backup': openBackup('merge'); break;
     case 'open-backup': openBackup('replace'); break;
@@ -835,6 +839,8 @@ setLocale(Store.S.settings);
 applyLook();
 render();
 setTimeout(() => rcGC().catch(() => {}), 4000);
+setTimeout(() => flushFeedbackQueue().catch(() => {}), 5000);
+window.addEventListener('online', () => { flushFeedbackQueue().catch(() => {}); });
 
 if (!Store.S.settings.onboarded) {
   if (!isOnboardingOpen()) onboarding();

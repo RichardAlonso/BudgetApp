@@ -304,5 +304,9 @@ export function vHome() {
       <section class="card-panel"><div class="secthead"><h2>${L('Planned vs. spent', 'Previsto vs. gastado')}</h2></div><div class="bars">${pva || `<p class="mute">${L('Add expenses to see this.', 'Añade gastos para ver esto.')}</p>`}</div><p class="mute" style="font-size:13px;margin-bottom:0">${L('Light bar is planned, solid bar is spent. Daily spending is included.', 'La barra clara es lo previsto y la sólida lo gastado. Incluye los gastos diarios.')}</p></section>
       <section class="card-panel"><div class="secthead"><h2>${L('Paychecks', 'Cobros')}</h2><button class="btn small" data-tab="plan" data-sub="paychecks">${L('Assign bills', 'Asignar pagos')}</button></div><div class="bars">${pcRows}</div></section>
     </div>
-    <section class="sect card-panel"><div class="secthead"><h2>${L('Bills with due dates', 'Pagos con fecha')}</h2>${dated.length ? `<button class="btn small" data-act="export-ics">📅 ${L('Add to Calendar (.ics)', 'Añadir al calendario (.ics)')}</button>` : ''}</div><ul class="dated">${dl}</ul></section>`;
+    <section class="sect card-panel"><div class="secthead"><h2>${L('Bills with due dates', 'Pagos con fecha')}</h2>${dated.length ? `<button class="btn small" data-act="export-ics">📅 ${L('Add to Calendar (.ics)', 'Añadir al calendario (.ics)')}</button>` : ''}</div><ul class="dated">${dl}</ul></section>
+    <footer class="fb-footer">
+      <span class="mute">💬 ${L('Have an idea or spotted a bug?', '¿Tienes una idea o viste un error?')}</span>
+      <button class="btn small" data-act="feedback">${L('Send feedback', 'Enviar comentarios')}</button>
+    </footer>`;
 }

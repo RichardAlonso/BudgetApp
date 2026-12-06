@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ACCOUNT_TYPES, CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES, SHAPES } from '../js/constants.js';
+import { FEEDBACK_TYPES } from '../js/feedback.js';
 import { dayN, fm, L, moN, pluralWord, rcN, setLocale, tc } from '../js/i18n.js';
 import { FR } from '../js/locales/fr.js';
 import { PT } from '../js/locales/pt.js';
@@ -50,6 +51,7 @@ function collectKeys(dir) {
   for (const g of Object.values(GOALS)) keys.add(g[1]);
   for (const c of CURRENCIES) keys.add(c.en);
   for (const a of ACCOUNT_TYPES) keys.add(a.en);
+  for (const fb of FEEDBACK_TYPES) keys.add(fb.en);
   return keys;
 }
 

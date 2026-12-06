@@ -1,6 +1,7 @@
 /* Modals & forms: Income, Expense, Unified Purchase Log, Touch Paycheck Assign, Daily (drafts + voice + split), Catch-Up, Accounts, Wrap-Up, Settings */
 import { ACCOUNT_TYPES, CAT_COL, CURRENCIES, EXP_F, FONTS, GOALS, INC_F, LANGUAGES, PALETTES, SHAPES } from '../constants.js';
 import { exportBillsICS, exportModal, importModal, openBackup, saveBackup } from '../backup.js';
+import { feedbackModal } from '../feedback.js';
 import {
   addM, catOpt, currencyLocale, dim, ds, ensureFontLoaded, esc, fm, fqExp, fqInc, getCurrentMonthKey, getLang, getToday,
   getTodayStr, getTodayUTC, kLabel, kp, L, lDate, mName, moN, nf, numOrNull, opts, pd, pluralWord, r2, rcN, sDate, setLocale, tc, uid,
@@ -1403,7 +1404,7 @@ export function settingsModal(initialTab) {
         </div>
         <div class="actions" style="margin-top:10px"><button class="btn primary" id="sbk">💾 ${L('Save backup file', 'Guardar copia')}</button><button class="btn" id="smerge">🤝 ${L('Merge partner backup', 'Combinar copia')}</button><button class="btn" id="sopen">📂 ${L('Open / restore', 'Abrir / restaurar')}</button></div></div>
         <h3 class="seth">${L('Calendar, spreadsheet & setup', 'Calendario, hoja de cálculo y configuración')}</h3>
-        <div class="actions" style="margin-top:0"><button class="btn" id="sics">📅 ${L('Export bills (.ics)', 'Exportar pagos (.ics)')}</button><button class="btn" id="sexp">${L('Export CSV', 'Exportar CSV')}</button><button class="btn" id="simp">${L('Import CSV', 'Importar CSV')}</button><button class="btn" id="sob">✨ ${L('Run setup again', 'Repetir la configuración')}</button></div>
+        <div class="actions" style="margin-top:0"><button class="btn" id="sics">📅 ${L('Export bills (.ics)', 'Exportar pagos (.ics)')}</button><button class="btn" id="sexp">${L('Export CSV', 'Exportar CSV')}</button><button class="btn" id="simp">${L('Import CSV', 'Importar CSV')}</button><button class="btn" id="sfb">💬 ${L('Send feedback', 'Enviar comentarios')}</button><button class="btn" id="sob">✨ ${L('Run setup again', 'Repetir la configuración')}</button></div>
         <div class="actions"><button class="btn danger" id="clrM">${L('Clear {m}', 'Borrar {m}', { m: kLabel(cur) })}</button><button class="btn danger" id="clrA">${L('Delete everything', 'Borrar todo')}</button></div>`;
     }
 
@@ -1496,6 +1497,7 @@ export function settingsModal(initialTab) {
       q('#smerge').onclick = () => openBackup('merge');
       q('#sopen').onclick = () => openBackup('replace');
       q('#simp').onclick = importModal;
+      q('#sfb').onclick = feedbackModal;
       q('#sob').onclick = () => { closeModal(); runtimeHooks.onRunSetup(); };
       q('#clrM').onclick = () => confirmDialog({
         title: L('Clear {m}?', '¿Borrar {m}?', { m: kLabel(cur) }),
