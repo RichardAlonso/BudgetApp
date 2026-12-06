@@ -1,10 +1,10 @@
-/* Hub 5: Insights — Multi-month interactive reports, daily breakdown, category deep-dive, summary */
+/* Hub 5: Insights — 50/30/20 Needs vs Wants, Subscription Radar, Net Worth Trend, Year-in-Review, Multi-month Reports */
 import {
-  addM, catOpt, esc, fm, getLang, kLabel, kShort, L, lDate, moN, pd, plural, pluralWord, r2, sDate, shortF, tc,
+  addM, catOpt, dayN, esc, fm, getLang, getToday, kLabel, kShort, L, lDate, moN, pd, plural, pluralWord, r2, sDate, shortF, tc,
 } from '../i18n.js';
 import {
   catColor, dailyMap, dcName, dcOf, debtStart, fund, fundStart, getMonth, goalProgress,
-  hasAny, linkSid, monthlyAvg, payoff, totals,
+  hasAny, linkSid, monthlyAvg, needsWantsSplit, netWorthSummary, payoff, subscriptionRadar, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { emptyCard } from './home.js';
@@ -17,6 +17,82 @@ export const InsightsUI = {
 const UNB = '__daily';
 const catLabel = (c) => (c === UNB ? L('Daily, no budget line', 'Diario sin partida') : tc(c));
 const catCol2 = (S, c) => (c === UNB ? '#7d8790' : catColor(S, c));
+
+function needsWantsCard(ks) {
+  const S = Store.S;
+  const sp = needsWantsSplit(S, ks, Store.memo);
+  if (!(sp.total > 0)) return '';
+  const items = [
+    { k: 'need', label: L('Needs', 'Necesidades'), target: 50, amt: sp.need, pct: sp.pctNeed, col: 'var(--acc)' },
+    { k: 'want', label: L('Wants', 'Deseos'), target: 30, amt: sp.want, pct: sp.pctWant, col: '#c08a2b' },
+    { k: 'save', label: L('Savings & debt', 'Ahorro y deudas'), target: 20, amt: sp.save, pct: sp.pctSave, col: '#2f8f83' },
+  ];
+  return `<section class="card-panel nw5030">
+    <div class="secthead">
+      <h2>⚖️ ${L('Needs vs. Wants (50/30/20)', 'Necesidades vs. Deseos (50/30/20)')}</h2>
+      <button class="btn small ghost" data-act="settings-budget">${L('Customize', 'Personalizar')}</button>
+    </div>
+    <div class="split5030-bar" role="img" aria-label="${items.map((x) => `${x.label} ${x.pct}%`).join(', ')}">
+      ${items.map((x) => x.pct > 0 ? `<i style="flex:${x.pct} 1 0;background:${x.col}" title="${esc(x.label)}: ${x.pct}%"></i>` : '').join('')}
+    </div>
+    <div class="split5030-grid">
+      ${items.map((x) => `<div class="s5030-cell">
+        <span><i class="dot" style="background:${x.col}"></i> ${esc(x.label)}</span>
+        <b>${x.pct}% <small class="mute">/ ${x.target}%</small></b>
+        <span class="mute mv">${fm(x.amt)}</span>
+      </div>`).join('')}
+    </div>
+  </section>`;
+}
+
+function subRadarCard(cur) {
+  const S = Store.S;
+  const radar = subscriptionRadar(S, cur, getToday(), Store.memo);
+  if (!radar.items.length) {
+    return `<section class="card-panel subradar">
+      <div class="secthead"><h2>🔁 ${L('Subscription & renewal radar', 'Radar de suscripciones y renovaciones')}</h2><button class="btn small" data-act="add-exp" data-cat="Subscriptions">+ ${L('Add', 'Añadir')}</button></div>
+      <p class="mute" style="margin:0">${L('Add recurring items in the Subscriptions category (or multi-month renewals) to see their true annual cost and upcoming renewal dates.', 'Añade pagos recurrentes en Suscripciones (o renovaciones cada varios meses) para ver su coste anual real y próximas fechas.')}</p>
+    </section>`;
+  }
+  return `<section class="card-panel subradar">
+    <div class="secthead">
+      <h2>🔁 ${L('Subscription & renewal radar', 'Radar de suscripciones y renovaciones')}</h2>
+      <span class="mute">${radar.items.length} ${pluralWord(radar.items.length, 'subscription')}</span>
+    </div>
+    <div class="figs" style="margin-bottom:14px">
+      <div class="fig"><b>${fm(radar.monthlyTotal)}</b><span>${L('Per month', 'Al mes')}</span></div>
+      <div class="fig"><b class="${radar.annualTotal > 0 ? 'warn' : ''}">${fm(radar.annualTotal)}</b><span>${L('Annualized cost', 'Coste anualizado')}</span></div>
+    </div>
+    <ul class="sub-list">${radar.items.map((r) => `<li>
+      <div>
+        <button class="link" data-act="edit-exp" data-id="${esc(r.sid)}">${esc(r.name)}</button>
+        <span class="mute" style="font-size:13px;display:block">${r.freq === 'every_n_months' ? L('Every {n} months', 'Cada {n} meses', { n: r.term }) : shortF()[r.freq] || ''}${r.nextDate ? ` · ${L('next', 'próximo')} ${sDate(r.nextDate)}` : ''}${r.renewingSoon ? ` <span class="badge warn">${L('renews in {days}', 'renueva en {days}', { days: dayN(r.daysAway) })}</span>` : ''}</span>
+      </div>
+      <div class="num"><b>${fm(r.monthly)}/${L('mo', 'mes')}</b><span class="mute" style="display:block;font-size:12px">${fm(r.annual)}/${L('yr', 'año')}</span></div>
+    </li>`).join('')}</ul>
+  </section>`;
+}
+
+function netWorthCard(cur) {
+  const S = Store.S;
+  const nw = netWorthSummary(S, cur, Store.memo);
+  const hist = Object.entries(S.settings.netWorthHistory || {}).sort((a, b) => a[0].localeCompare(b[0])).slice(-12);
+  if (!nw.accounts.length && !hist.length) {
+    return `<section class="card-panel">
+      <div class="secthead"><h2>🏦 ${L('Net worth over time', 'Patrimonio en el tiempo')}</h2><button class="btn small" data-tab="forecast" data-sub="accounts">+ ${L('Add accounts', 'Añadir cuentas')}</button></div>
+      <p class="mute" style="margin:0">${L('Track your checking, savings, cash, and credit cards in Forecast → Accounts to watch your net worth grow month by month.', 'Registra tus cuentas, ahorros, efectivo y tarjetas en Pronóstico → Cuentas para ver crecer tu patrimonio mes a mes.')}</p>
+    </section>`;
+  }
+  const mx = Math.max(1, ...hist.map(([, v]) => Math.abs(v.net)));
+  return `<section class="card-panel">
+    <div class="secthead"><h2>🏦 ${L('Net worth over time', 'Patrimonio en el tiempo')}</h2><button class="btn small" data-tab="forecast" data-sub="accounts">${L('Manage', 'Gestionar')}</button></div>
+    <div class="figs" style="margin-bottom:14px">
+      <div class="fig"><b class="${nw.net < 0 ? 'bad' : 'ok'}">${fm(nw.net)}</b><span>${L('Current net worth', 'Patrimonio actual')}</span></div>
+      <div class="fig"><b>${fm(nw.assets)}</b><span>${L('Assets', 'Activos')} · ${L('Liabilities', 'Pasivos')} ${fm(nw.liabilities)}</span></div>
+    </div>
+    ${hist.length ? `<div class="bars">${hist.map(([k, v]) => `<div class="brow"><span>${esc(kShort(k))}</span><div class="track"><i style="width:${Math.max(4, (Math.abs(v.net) / mx) * 100)}%;background:${v.net < 0 ? 'var(--bad)' : 'var(--acc)'}"></i></div><small>${fm(v.net)}</small></div>`).join('')}</div>` : ''}
+  </section>`;
+}
 
 function dailyReport(ks) {
   const S = Store.S;
@@ -150,7 +226,7 @@ export function vInsights() {
     const x = addM(cur, -j);
     if (hasAny(S.months[x])) ks.push(x);
   }
-  const nav = `<div class="row"><div class="fchips" role="group">${[3, 6, 12].map((n) => `<button class="fchip" data-rep="${n}" aria-pressed="${InsightsUI.repN === n}">${moN(n)}</button>`).join('')}</div><button class="btn small" data-act="summary">🖨 ${L('One-page summary', 'Resumen PDF')}</button></div>`;
+  const nav = `<div class="row"><div class="fchips" role="group">${[3, 6, 12].map((n) => `<button class="fchip" data-rep="${n}" aria-pressed="${InsightsUI.repN === n}">${n === 12 ? L('Year (12m)', 'Año (12m)') : moN(n)}</button>`).join('')}</div><button class="btn small" data-act="summary">🖨 ${L('One-page summary', 'Resumen PDF')}</button></div>`;
   if (!ks.length) return `<div class="secthead"><h2>${L('Insights', 'Informes')}</h2>${nav}</div>${emptyCard()}`;
 
   const rows = ks.map((x) => {
@@ -165,7 +241,7 @@ export function vInsights() {
       if (it.e.cat === 'Savings') saved += v;
     }
     if (T.loose > 0.004) { spent += T.loose; cat[UNB] = T.loose; }
-    return { x, inc: T.income, plan: T.plan, spent: r2(spent), saved: r2(saved), cat, est };
+    return { x, inc: T.income, plan: T.plan, spent: r2(spent), saved: r2(saved), net: r2(T.income - spent), cat, est };
   });
 
   const mx = Math.max(1, ...rows.map((r) => Math.max(r.inc, r.spent, r.plan)));
@@ -187,14 +263,31 @@ export function vInsights() {
     const pc = Math.min(100, (g / e.goalTarget) * 100);
     return `<div class="brow"><span>${esc(e.name)}</span><div class="track"><i style="width:${pc}%;background:${catColor(S, 'Savings')}"></i></div><small>${fm(g)} ${L('of', 'de')} ${fm(e.goalTarget)}</small></div>`;
   }).join('');
-  const totSpent = rows.reduce((s, r) => s + r.spent, 0);
-  const totInc = rows.reduce((s, r) => s + r.inc, 0);
-  const rate = totInc > 0 ? Math.round((rows.reduce((s, r) => s + r.saved, 0) / totInc) * 100) : 0;
+  const totSpent = r2(rows.reduce((s, r) => s + r.spent, 0));
+  const totInc = r2(rows.reduce((s, r) => s + r.inc, 0));
+  const totSaved = r2(rows.reduce((s, r) => s + r.saved, 0));
+  const netCash = r2(totInc - totSpent);
+  const rate = totInc > 0 ? Math.round((totSaved / totInc) * 100) : 0;
   const topCat = cats.filter((c) => c !== 'Savings').sort((a, b) => avg(b) - avg(a))[0];
+  const bestMonth = [...rows].sort((a, b) => (b.saved + b.net) - (a.saved + a.net))[0];
   const estN = rows.reduce((s, r) => s + r.est, 0);
 
+  const yearReviewBanner = InsightsUI.repN === 12
+    ? `<section class="yir-card rise">
+        <p class="kicker">✨ ${L('Year-in-review summary', 'Resumen anual')} · ${moN(ks.length)}</p>
+        <div class="figs cf3 f4">
+          <div class="fig"><b>${fm(totInc)}</b><span>${L('Total earned', 'Total ingresado')}</span></div>
+          <div class="fig"><b>${fm(totSpent)}</b><span>${L('Total spent', 'Total gastado')}</span></div>
+          <div class="fig"><b class="${netCash < 0 ? 'bad' : 'ok'}">${fm(netCash)}</b><span>${L('Net cash surplus', 'Excedente neto')}</span></div>
+          <div class="fig"><b>${bestMonth ? esc(kShort(bestMonth.x)) : '—'}</b><span>${L('Strongest month', 'Mejor mes')}</span></div>
+        </div>
+      </section>`
+    : '';
+
   return `<div class="secthead"><h2>${L('Insights', 'Informes')} · ${ks.length === 1 ? kLabel(ks[0]) : `${kShort(ks[0])} – ${kShort(ks[ks.length - 1])}`}</h2>${nav}</div>
+    ${yearReviewBanner}
     <div class="figs cf3 f4"><div class="fig"><b>${fm(totInc / rows.length)}</b><span>${L('Average income', 'Ingreso promedio')}</span></div><div class="fig"><b>${fm(totSpent / rows.length)}</b><span>${L('Average spent', 'Gasto promedio')}</span></div><div class="fig"><b>${rate}%</b><span>${L('Of income saved', 'Del ingreso ahorrado')}</span></div><div class="fig"><b>${topCat ? esc(catLabel(topCat)) : '—'}</b><span>${L('Biggest spending category', 'Mayor categoría de gasto')}</span></div></div>
+    <div class="grid2 sect">${needsWantsCard(ks)}${subRadarCard(cur)}</div>
     <section class="sect"><div class="secthead"><h2>${L('Income, planned and spent', 'Ingresos, previsto y gastado')}</h2><ul class="legend" style="margin:0"><li><i class="dot" style="background:var(--acc)"></i>${L('Income', 'Ingresos')}</li><li><i class="dot" style="background:var(--panel2);outline:1px solid var(--rule)"></i>${L('Planned', 'Previsto')}</li><li><i class="dot" style="background:#c08a2b"></i>${L('Spent', 'Gastado')}</li></ul></div>
       <div class="rchart">${cols}</div>
       <div class="chart-readout" id="repReadout"></div>
@@ -211,6 +304,6 @@ export function vInsights() {
       const mx2 = Math.max(1, ...list.map((x) => x[1]));
       return `<section class="sect"><div class="secthead"><h2>${L('Including extra categories', 'Incluyendo categorías extra')}</h2><span class="mute">${L('average per month', 'promedio por mes')}</span></div><div class="bars">${list.map(([c, v]) => `<div class="brow"><span>${esc(tc(c))}</span><div class="track"><i style="width:${(v / mx2) * 100}%;background:${catColor(S, c)}"></i></div><small>${fm(v / ks.length)}${tagged.has(c) ? ' · ' + L('includes tagged items', 'incluye etiquetados') : ''}</small></div>`).join('')}</div><p class="mute" style="font-size:13px">${L('Each expense counts toward its main category and every extra category it’s tagged with, so these add up to more than you spent.', 'Cada gasto cuenta para su categoría principal y para cada categoría extra con la que está etiquetado, así que suman más de lo gastado.')}</p></section>`;
     })()}
-    <div class="grid2 sect"><section><div class="secthead"><h2>${L('Savings over time', 'Ahorro en el tiempo')}</h2></div><div class="bars">${sv.map((r) => `<div class="brow"><span>${esc(kShort(r.x))}</span><div class="track"><i style="width:${(r.v / smx) * 100}%;background:${catColor(S, 'Savings')}"></i></div><small>${fm(r.v)} ${L('total', 'total')}</small></div>`).join('')}</div><p class="mute" style="font-size:13px">${L('Running total of everything put in Savings over these months.', 'Total acumulado de todo lo puesto en Ahorro en estos meses.')}</p></section>
-    <section><div class="secthead"><h2>${L('Goals', 'Metas')}</h2></div>${goals ? `<div class="bars">${goals}</div>` : `<p class="mute">${L('Set a goal on a Savings item to track it here.', 'Fija una meta en una partida de Ahorro para verla aquí.')}</p>`}</section></div>`;
+    <div class="grid2 sect">${netWorthCard(cur)}
+    <section class="card-panel"><div class="secthead"><h2>${L('Savings & goals', 'Ahorro y metas')}</h2></div><div class="bars">${sv.map((r) => `<div class="brow"><span>${esc(kShort(r.x))}</span><div class="track"><i style="width:${(r.v / smx) * 100}%;background:${catColor(S, 'Savings')}"></i></div><small>${fm(r.v)} ${L('total', 'total')}</small></div>`).join('')}</div>${goals ? `<h3 class="cdh">${L('Goals', 'Metas')}</h3><div class="bars">${goals}</div>` : `<p class="mute" style="margin:12px 0 0;font-size:13px">${L('Set a goal on a Savings item to track it here.', 'Fija una meta en una partida de Ahorro para verla aquí.')}</p>`}</section></div>`;
 }

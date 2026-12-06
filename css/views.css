@@ -1007,4 +1007,333 @@ td .rcchip { margin: 6px 0 0; }
   .split-row input[data-sp="note"] { grid-column: 1 / 3; }
 }
 
+/* ---------- v3.0 Designer UI System & New Components ---------- */
+
+/* Tactile card surfaces with subtle elevation */
+.card-panel,
+.goals,
+.dcard2,
+.soon,
+.env,
+.dcard,
+.daypanel,
+.debt-sim {
+  box-shadow: var(--card-shadow);
+  transition: box-shadow 0.18s ease, border-color 0.18s ease, transform 0.15s ease;
+}
+.card-panel {
+  border: 1px solid var(--rule);
+  border-radius: var(--rl);
+  background: var(--panel);
+  padding: 20px 22px;
+}
+.card-panel .secthead h2 { font-size: 21px; }
+.env:hover, .dcard:hover, .acard:hover {
+  box-shadow: var(--card-hover);
+  border-color: color-mix(in srgb, var(--acc) 35%, var(--rule));
+}
+
+/* Safe-to-Spend Hero Spotlight Card */
+.sts-card {
+  border: 1px solid color-mix(in srgb, var(--acc) 26%, var(--rule));
+  border-radius: var(--rl);
+  background: linear-gradient(150deg, var(--soft) 0%, var(--panel) 78%);
+  padding: 20px 24px;
+  margin-bottom: 24px;
+  box-shadow: var(--card-shadow);
+}
+.sts-card.alert-tone {
+  border-color: color-mix(in srgb, var(--bad) 40%, var(--rule));
+  background: linear-gradient(150deg, var(--badsoft) 0%, var(--panel) 80%);
+}
+.sts-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px 20px;
+}
+.sts-num {
+  font: 700 clamp(34px, 5.2vw, 48px)/1.05 var(--hf);
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.sts-num.bad { color: var(--bad); }
+.sts-num small {
+  font: 600 17px var(--bf);
+  color: var(--mute);
+  margin-left: 4px;
+}
+.sts-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.sts-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.sts-nwpill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  font: 600 13px var(--bf);
+  color: var(--mute);
+  cursor: pointer;
+}
+.sts-nwpill b { color: var(--acc); font-weight: 700; }
+.sts-nwpill:hover { border-color: var(--acc); }
+.sts-sub {
+  margin: 10px 0 14px;
+  font-size: 14.5px;
+  color: var(--mute);
+  max-width: 64ch;
+}
+.sts-sub b { color: var(--ink); }
+.sts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Guilt-Free Catch-Up Banner Card */
+.catchup-card {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 16px 20px;
+  margin-bottom: 18px;
+  border-radius: var(--rl);
+  border: 1px solid color-mix(in srgb, var(--acc) 35%, var(--rule));
+  background: var(--soft);
+}
+.catchup-card b { display: block; font-size: 15.5px; }
+.catchup-card p { margin: 3px 0 0; font-size: 14px; }
+
+/* Cash-Gap Rescue Panel */
+.rescue-box .rescue-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.rescue-box .rescue-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  margin: 0;
+}
+
+/* Accounts & Net Worth Cards */
+.acards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 14px;
+}
+.acard {
+  border: 1px solid var(--rule);
+  border-radius: var(--rl);
+  background: var(--panel);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--card-shadow);
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.acard-head {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+.acard-ico {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+}
+.acard-head h3 { font-size: 18px; line-height: 1.2; overflow-wrap: anywhere; }
+.acard-head .mute { font-size: 12.5px; }
+.acard-bal {
+  font: 700 28px/1.1 var(--hf);
+  letter-spacing: -0.01em;
+}
+
+/* 50/30/20 Needs vs Wants Card */
+.split5030-bar {
+  display: flex;
+  gap: 3px;
+  height: 22px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--panel2);
+  margin: 8px 0 16px;
+}
+.split5030-bar i { display: block; min-width: 6px; border-radius: 4px; }
+.split5030-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.s5030-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+}
+.s5030-cell > span:first-child { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.s5030-cell b { font-size: 20px; }
+.s5030-cell small { font-weight: 500; font-size: 12.5px; }
+.s5030-cell .mv { font-size: 13px; }
+
+/* Subscription & Renewal Radar */
+.sub-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.sub-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.sub-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+
+/* Year-in-Review Card */
+.yir-card {
+  border: 1px solid color-mix(in srgb, var(--acc) 30%, var(--rule));
+  border-radius: var(--rl);
+  background: linear-gradient(145deg, var(--soft) 0%, var(--panel) 85%);
+  padding: 18px 20px;
+  margin-bottom: 20px;
+  box-shadow: var(--card-shadow);
+}
+.yir-card .figs { border-top-width: 1px; margin-top: 8px; }
+
+/* Voice Quick-Add, Draft Pill, Shortcut Box, & Category Bucket Rows */
+.qa-labrow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.voice-btn.sm { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+.voice-btn.listening {
+  background: var(--badsoft) !important;
+  color: var(--bad) !important;
+  border-color: var(--bad) !important;
+  animation: vpulse 1.1s ease-in-out infinite;
+}
+@keyframes vpulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 35%, transparent); }
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad) 0%, transparent); }
+}
+.draft-pill {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--acc);
+  font-size: 13px;
+  font-weight: 600;
+}
+.sc-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.sc-row code {
+  flex: 1 1 200px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  font: 12.5px ui-monospace, Menlo, monospace;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.catb-list {
+  display: grid;
+  gap: 6px;
+}
+.catb-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px 28px;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+}
+.catb-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.catb-name input[type="color"] {
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+.catb-sel {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 13px;
+  width: 100%;
+}
+
+@media (max-width: 600px) {
+  .sts-card { padding: 16px 16px; margin-bottom: 18px; }
+  .card-panel { padding: 16px; }
+  .split5030-grid { grid-template-columns: 1fr; }
+}
+
+
 

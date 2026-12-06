@@ -1,5 +1,5 @@
 /* Interactive charts: Cash Flow SVG touch/pointer scrubber, Money Bar inspector, Reports selector */
-import { esc, fm, fm0, getLang, kp, L, mShort, r2, sDate, tc } from '../i18n.js';
+import { esc, fm, fmCompact, getLang, kp, L, mShort, r2, sDate, tc } from '../i18n.js';
 import { cashflow, cfStart } from '../math.js';
 import { Store } from '../storage.js';
 
@@ -76,7 +76,7 @@ export function drawCF() {
       <path d="${path}V${z}H${X(0)}Z" fill="var(--soft)"/>
       <path d="${path}V${z}H${X(0)}Z" fill="var(--badsoft)" clip-path="url(#cfneg)"/>
       <path d="${path}" fill="none" stroke="var(--acc)" stroke-width="2"/>
-      ${W >= 520 ? `<text class="mv-svg" x="${padL - 8}" y="${Yv(hi) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${fm0(hi)}</text><text class="mv-svg" x="${padL - 8}" y="${z + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${fm0(0)}</text>` : ''}
+      ${W >= 520 ? `<text class="mv-svg" x="${padL - 8}" y="${Yv(hi) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${fmCompact(hi)}</text><text class="mv-svg" x="${padL - 8}" y="${z + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${fmCompact(0)}</text>` : ''}
       ${ticks.map((t) => `<text x="${X(t)}" y="${H - 6}" text-anchor="middle" font-size="12" fill="var(--mute)">${W < 520 && t !== 1 && t !== n ? '' : lang === 'es' ? `${t} ${mShort(kp(cur)[1]).toLowerCase()}` : `${mShort(kp(cur)[1])} ${t}`}</text>`).join('')}
       <circle cx="${X(lowD)}" cy="${Yv(C.low.v)}" r="4.5" fill="${C.low.v < 0 ? 'var(--bad)' : 'var(--ink)'}" stroke="var(--bg)" stroke-width="2"/>
       ${scrub}`;

@@ -1,6 +1,6 @@
 /* Pure financial math engine — zero DOM dependencies so it can be unit-tested directly in Node */
-import { CAT_COL, DAY, DCAT_DEF } from './constants.js';
-import { addM, addMonthsDate, dim, ds, getToday, kp, mdiff, mk, pd, r2, wDate, kShort, L } from './i18n.js';
+import { ACCOUNT_TYPES, CAT_COL, DAY, DCAT_BUCKETS, DCAT_DEF, DEFAULT_BUCKETS } from './constants.js';
+import { addM, addMonthsDate, dim, ds, getCurrentMonthKey, getToday, getTodayUTC, kp, mdiff, mk, pd, r2, wDate, kShort, L } from './i18n.js';
 
 export const blankMonth = () => ({ incomes: [], expenses: [], alloc: {}, over: {}, daily: [] });
 export const getMonth = (S, k) => S.months[k] || blankMonth();
@@ -721,3 +721,308 @@ export function limitAlerts(S, k, memo = {}) {
     .filter((x) => x && x.lvl !== 'ok')
     .sort((a, b) => b.pct - a.pct);
 }
+
+/* ---------- v3.0 Financial Intelligence Engine ---------- */
+
+/* Computes Safe-to-Spend total & per-day until next payday (using Cash Flow when startBal is known,
+   or falling back gracefully to remaining Daily/Monthly budget). */
+export function safeToSpend(S, k, now = getToday(), memo = {}, cfMemo = {}) {
+  const curM = getCurrentMonthKey(now);
+  const t0 = getTodayUTC(now);
+  const [y, mo] = kp(k);
+  const lastDayT = Date.UTC(y, mo, dim(y, mo));
+  const isNow = k === curM;
+  const refT = isNow ? t0 : Date.UTC(y, mo, 1);
+
+  const T = totals(S, k, memo);
+  const nextMonthKey = addM(k, 1);
+  const futurePcs = [
+    ...T.pcs.filter((p) => !p.carry && p.t != null && p.t > refT),
+  ];
+
+  // Look into next month's recurring incomes if no more paychecks remain this month
+  if (!futurePcs.length) {
+    const nm = S.months[nextMonthKey];
+    const srcIncs = nm && nm.incomes?.length
+      ? nm.incomes
+      : T.m.incomes.filter((i) => i.recurring && i.freq !== 'one_time');
+    for (const inc of srcIncs) {
+      for (const t of occ(inc, nextMonthKey)) {
+        if (t > refT) futurePcs.push({ key: `${inc.sid}#next`, inc, t, amount: +inc.amount || 0 });
+      }
+    }
+    futurePcs.sort((a, b) => a.t - b.t);
+  }
+
+  const nextPay = futurePcs[0] || null;
+  const horizonT = nextPay ? Math.min(nextPay.t - DAY, lastDayT) : lastDayT;
+  const daysToPay = nextPay ? Math.max(1, Math.round((nextPay.t - refT) / DAY)) : Math.max(1, Math.round((lastDayT - refT) / DAY) + 1);
+
+  const st = cfStart(S, k, memo, cfMemo);
+  if (st != null) {
+    const C = cashflow(S, k, st.v, memo);
+    const windowDays = C.days.filter((d) => d.t >= refT && d.t <= horizonT);
+    const minBal = windowDays.length
+      ? Math.min(...windowDays.map((d) => d.end))
+      : C.end;
+    const todayBal = (C.days.find((d) => d.t === refT) || C.days[0])?.end ?? st.v;
+    const safeTotal = r2(minBal);
+    return {
+      source: 'cashflow',
+      safeTotal,
+      perDay: safeTotal > 0 ? r2(safeTotal / daysToPay) : 0,
+      daysToPay,
+      nextPayDate: nextPay ? nextPay.t : null,
+      nextPayName: nextPay ? nextPay.inc.name : null,
+      todayBal: r2(todayBal),
+      shortfall: safeTotal < -0.004 ? r2(-safeTotal) : 0,
+      isNow,
+    };
+  }
+
+  // Fallback when no checking balance is entered yet: use daily budget or unspent budget
+  const dsInfo = dailyStatus(S, k, now, memo);
+  const baseLeft = dsInfo.lines.length ? dsInfo.left : r2(T.income - (T.act + T.loose));
+  return {
+    source: dsInfo.lines.length ? 'daily' : 'budget',
+    safeTotal: r2(baseLeft),
+    perDay: baseLeft > 0 ? r2(baseLeft / daysToPay) : 0,
+    daysToPay,
+    nextPayDate: nextPay ? nextPay.t : null,
+    nextPayName: nextPay ? nextPay.inc.name : null,
+    todayBal: null,
+    shortfall: baseLeft < -0.004 ? r2(-baseLeft) : 0,
+    isNow,
+  };
+}
+
+/* Analyzes a Cash Flow overdraft dip and identifies the triggering bills & actionable rescue options */
+export function cashGapRescue(S, k, start, memo = {}) {
+  const C = cashflow(S, k, start, memo);
+  const dipDay = C.low.v < -0.004 ? C.days.find((d) => d.end < -0.004) : null;
+  if (!dipDay) return null;
+
+  const T = totals(S, k, memo);
+  const deficit = r2(Math.abs(C.low.v));
+  const nextPay = T.pcs.find((p) => !p.carry && p.t != null && p.t > dipDay.t) || null;
+
+  // Match bills on or shortly before dipDay
+  const culprits = [];
+  for (const it of T.its) {
+    if (it.virtual || it.covered) continue;
+    const dts = it.dates.filter((t) => t != null && t <= dipDay.t && t >= dipDay.t - 3 * DAY);
+    if (dts.length && !it.e.paid) {
+      culprits.push({
+        sid: it.e.sid,
+        key: it.key,
+        name: it.e.name,
+        amt: r2(it.act ?? it.plan),
+        due: dts[dts.length - 1],
+        canAhead: it.e.freq === 'monthly' && !T.pcs.some((p) => !p.carry && p.t != null && p.t <= dts[0]),
+      });
+    }
+  }
+  culprits.sort((a, b) => b.amt - a.amt);
+
+  return {
+    dipDate: dipDay.t,
+    lowDate: C.low.t,
+    deficit,
+    nextPay,
+    culprits: culprits.slice(0, 3),
+  };
+}
+
+/* Calculates days since most recent daily spending log (for Guilt-Free Catch-Up prompt) */
+export function daysSinceLastDaily(S, now = getToday()) {
+  const t0 = getTodayUTC(now);
+  let latest = null;
+  for (const m of Object.values(S.months || {})) {
+    for (const x of m.daily || []) {
+      const t = pd(x.date);
+      if (t != null && t <= t0 && (latest == null || t > latest)) latest = t;
+    }
+  }
+  if (latest == null) return null;
+  return Math.max(0, Math.round((t0 - latest) / DAY));
+}
+
+/* Back-calculates the 1st-of-month startBal so that projected checking balance TODAY equals `currentBal` */
+export function calcStartBalFromToday(S, k, currentBal, now = getToday(), memo = {}) {
+  const C0 = cashflow(S, k, 0, memo);
+  const t0 = getTodayUTC(now);
+  const todayDay = C0.days.find((d) => d.t === t0) || C0.days[C0.days.length - 1];
+  const deltaToToday = todayDay ? todayDay.end : 0;
+  return r2((+currentBal || 0) - deltaToToday);
+}
+
+/* 50/30/20 Needs vs. Wants vs. Savings/Debt bucket helper */
+export function catBucket(S, catName) {
+  const custom = S.settings?.catBuckets?.[catName];
+  if (custom === 'need' || custom === 'want' || custom === 'save') return custom;
+  return DEFAULT_BUCKETS[catName] || 'want';
+}
+
+export function needsWantsSplit(S, ks, memo = {}) {
+  const months = Array.isArray(ks) ? ks : [ks];
+  let need = 0;
+  let want = 0;
+  let save = 0;
+  let income = 0;
+
+  for (const k of months) {
+    const T = totals(S, k, memo);
+    income += T.income;
+    for (const it of T.its) {
+      const v = it.act ?? it.plan;
+      if (!(v > 0)) continue;
+      const b = catBucket(S, it.e.cat);
+      if (b === 'need') need += v;
+      else if (b === 'save') save += v;
+      else want += v;
+    }
+    // Attribute unbudgeted (loose) daily entries by daily category bucket
+    const m = T.m;
+    for (const x of m.daily || []) {
+      if (linkSid(S, k, x.cat)) continue;
+      const v = +x.amt || 0;
+      if (!(v > 0)) continue;
+      const b = DCAT_BUCKETS[x.cat] || 'want';
+      if (b === 'need') need += v;
+      else want += v;
+    }
+  }
+
+  need = r2(need);
+  want = r2(want);
+  save = r2(save);
+  const total = r2(need + want + save);
+  const base = total > 0 ? total : 1;
+  return {
+    need,
+    want,
+    save,
+    total,
+    income: r2(income),
+    pctNeed: total > 0 ? Math.round((need / base) * 100) : 0,
+    pctWant: total > 0 ? Math.round((want / base) * 100) : 0,
+    pctSave: total > 0 ? Math.round((save / base) * 100) : 0,
+  };
+}
+
+/* Subscription & Recurring Renewal Radar: finds subscriptions & multi-month renewals with annualized cost */
+export function subscriptionRadar(S, k, now = getToday(), memo = {}) {
+  const m = getMonth(S, k);
+  const t0 = getTodayUTC(now);
+  const rows = [];
+
+  for (const e of m.expenses || []) {
+    const isSub = e.cat === 'Subscriptions'
+      || (e.tags || []).includes('Subscriptions')
+      || e.freq === 'every_n_months';
+    if (!isSub) continue;
+
+    const monthly = r2(monthlyAvg(e));
+    const annual = r2(monthly * 12);
+    let nextDate = null;
+    if (e.freq === 'every_n_months') {
+      const f = fund(e, k);
+      nextDate = f ? f.due : null;
+    } else {
+      const dts = expDates(e, k).filter((t) => t != null);
+      nextDate = dts.find((t) => t >= t0) ?? dts[0] ?? null;
+    }
+    const daysAway = nextDate != null ? Math.round((nextDate - t0) / DAY) : null;
+    const renewingSoon = e.freq === 'every_n_months' && daysAway != null && daysAway >= 0 && daysAway <= 45;
+
+    rows.push({
+      sid: e.sid,
+      name: e.name,
+      cat: e.cat,
+      freq: e.freq,
+      term: e.term || null,
+      perBill: r2(+e.amount || 0),
+      monthly,
+      annual,
+      nextDate,
+      daysAway,
+      renewingSoon,
+    });
+  }
+
+  rows.sort((a, b) => (b.renewingSoon - a.renewingSoon) || (b.annual - a.annual));
+  return {
+    items: rows,
+    monthlyTotal: r2(rows.reduce((s, r) => s + r.monthly, 0)),
+    annualTotal: r2(rows.reduce((s, r) => s + r.annual, 0)),
+    upcomingCount: rows.filter((r) => r.renewingSoon).length,
+  };
+}
+
+/* Multi-Account & Net Worth summary (with Credit Card Float detection) */
+export function netWorthSummary(S, k = null, memo = {}) {
+  const accounts = S.settings?.accounts || [];
+  let assets = 0;
+  let liabilities = 0;
+  let checking = 0;
+  let savings = 0;
+  let cash = 0;
+  let investments = 0;
+  let credit = 0;
+
+  for (const a of accounts) {
+    const bal = r2(+a.balance || 0);
+    const meta = ACCOUNT_TYPES.find((t) => t.id === a.type);
+    if (meta?.liability || a.type === 'credit') {
+      const owed = Math.abs(bal);
+      liabilities += owed;
+      credit += owed;
+    } else {
+      assets += bal;
+      if (a.type === 'checking') checking += bal;
+      else if (a.type === 'savings') savings += bal;
+      else if (a.type === 'cash') cash += bal;
+      else if (a.type === 'investment') investments += bal;
+    }
+  }
+
+  // Also include tracked non-credit-card debts from current month if requested & not duplicated
+  let trackedDebts = 0;
+  if (k) {
+    const m = getMonth(S, k);
+    for (const e of m.expenses || []) {
+      if (e.debtBal != null) trackedDebts += debtStart(S, e, k, memo);
+    }
+  }
+
+  const liquidCash = r2(checking + cash);
+  const creditFloatRisk = credit > 0.005 && credit > liquidCash + 0.005;
+
+  return {
+    accounts,
+    assets: r2(assets),
+    liabilities: r2(liabilities),
+    net: r2(assets - liabilities),
+    checking: r2(checking),
+    savings: r2(savings),
+    cash: r2(cash),
+    investments: r2(investments),
+    credit: r2(credit),
+    liquidCash,
+    creditFloatRisk,
+    trackedDebts: r2(trackedDebts),
+  };
+}
+
+export function snapshotNetWorth(S, k = getCurrentMonthKey()) {
+  const sum = netWorthSummary(S);
+  if (!sum.accounts.length) return;
+  S.settings.netWorthHistory = S.settings.netWorthHistory || {};
+  S.settings.netWorthHistory[k] = {
+    assets: sum.assets,
+    liabilities: sum.liabilities,
+    net: sum.net,
+    at: Date.now(),
+  };
+}
+

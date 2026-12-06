@@ -45,6 +45,11 @@ export function normalizeState(d) {
     privacy: false,
     lastBackupAt: null,
     backupSnoozeUntil: null,
+    catBuckets: {},
+    accounts: [],
+    netWorthHistory: {},
+    lastCatchUpAt: null,
+    catchUpSnoozeUntil: null,
   }, d.settings || {});
 
   const st = d.settings;
@@ -74,6 +79,9 @@ export function normalizeState(d) {
   if (!Array.isArray(st.goals)) st.goals = [];
   if (!Array.isArray(st.favs)) st.favs = [];
   if (!st.catColors || typeof st.catColors !== 'object') st.catColors = {};
+  if (!st.catBuckets || typeof st.catBuckets !== 'object') st.catBuckets = {};
+  if (!Array.isArray(st.accounts)) st.accounts = [];
+  if (!st.netWorthHistory || typeof st.netWorthHistory !== 'object') st.netWorthHistory = {};
 
   d.months = d.months && typeof d.months === 'object' ? d.months : {};
   for (const k of Object.keys(d.months)) {

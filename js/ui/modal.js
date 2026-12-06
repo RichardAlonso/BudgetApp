@@ -60,11 +60,15 @@ export function openModal(html, mount, wide = false) {
   d.innerHTML = html;
   d.classList.toggle('wide', !!wide);
   o.hidden = false;
+  o.scrollTop = 0;
+  d.scrollTop = 0;
   document.body.classList.add('noscroll');
   d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = closeModal));
   if (mount) mount(d);
   const f = d.querySelector('[autofocus],input:not([type="hidden"]):not([readonly]):not([type="color"]),select,button.primary');
-  if (f && matchMedia('(hover:hover)').matches) setTimeout(() => f.focus(), 20);
+  if (f && matchMedia('(hover:hover) and (min-width:601px)').matches) {
+    setTimeout(() => { try { f.focus({ preventScroll: true }); } catch {} d.scrollTop = 0; }, 20);
+  }
 }
 
 export function closeModal() {

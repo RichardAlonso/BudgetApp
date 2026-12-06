@@ -128,11 +128,41 @@ export const CAT_NAMES = {
   },
 };
 
+export const DEFAULT_BUCKETS = {
+  Fixed: 'need',
+  Variable: 'want',
+  Debt: 'save',
+  Savings: 'save',
+  Subscriptions: 'want',
+  Miscellaneous: 'want',
+  Car: 'need',
+};
+
+export const DCAT_BUCKETS = {
+  groceries: 'need',
+  transport: 'need',
+  health: 'need',
+  home: 'need',
+  eating: 'want',
+  coffee: 'want',
+  shopping: 'want',
+  fun: 'want',
+  other: 'want',
+};
+
+export const ACCOUNT_TYPES = [
+  { id: 'checking', emoji: '🏦', liability: false, en: 'Checking', es: 'Cuenta corriente' },
+  { id: 'savings', emoji: '🐖', liability: false, en: 'Savings', es: 'Ahorros' },
+  { id: 'cash', emoji: '💵', liability: false, en: 'Cash', es: 'Efectivo' },
+  { id: 'investment', emoji: '📈', liability: false, en: 'Investments', es: 'Inversiones' },
+  { id: 'credit', emoji: '💳', liability: true, en: 'Credit card', es: 'Tarjeta de crédito' },
+];
+
 export const HUB_KEYS = ['home', 'daily', 'plan', 'forecast', 'insights'];
 export const PLAN_SUBS = ['expenses', 'income', 'paychecks'];
-export const FORECAST_SUBS = ['cashflow', 'debts'];
+export const FORECAST_SUBS = ['cashflow', 'debts', 'accounts'];
 
-/* Maps legacy v1 flat tab names to v2 5-hub + sub-tab routes */
+/* Maps legacy v1 flat tab names to v2/v3 5-hub + sub-tab routes */
 export const LEGACY_TAB_MAP = {
   overview: { hub: 'home' },
   home: { hub: 'home' },
@@ -144,6 +174,7 @@ export const LEGACY_TAB_MAP = {
   calendar: { hub: 'forecast', sub: 'cashflow' },
   cashflow: { hub: 'forecast', sub: 'cashflow' },
   debts: { hub: 'forecast', sub: 'debts' },
+  accounts: { hub: 'forecast', sub: 'accounts' },
   forecast: { hub: 'forecast' },
   reports: { hub: 'insights' },
   insights: { hub: 'insights' },

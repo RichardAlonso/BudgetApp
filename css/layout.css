@@ -296,11 +296,24 @@ main { padding-block: 24px 96px; }
   background: var(--warn);
 }
 
+.today-pill {
+  min-height: 36px !important;
+  padding: 0 11px !important;
+  font-size: 13px !important;
+  border-radius: 999px !important;
+  background: color-mix(in srgb, var(--accink) 22%, transparent) !important;
+}
+.today-pill:hover {
+  background: color-mix(in srgb, var(--accink) 32%, transparent) !important;
+}
+
 @media (max-width: 720px) {
-  .top { padding-bottom: 14px; }
+  .top { padding-top: 12px; padding-bottom: 12px; }
+  .brand h1 { font-size: 22px; }
+  .brand p { font-size: 13px; margin-top: 2px; }
   .hubbar { display: none; }
-  .bnav { display: grid; }
-  main { padding-block: 18px 132px; }
+  .bnav { display: grid; box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.06); }
+  main { padding-block: 16px 134px; }
   .fab {
     bottom: calc(76px + env(safe-area-inset-bottom));
     right: 16px;
@@ -308,11 +321,14 @@ main { padding-block: 24px 96px; }
     height: 54px;
   }
   .toast { bottom: calc(140px + env(safe-area-inset-bottom)); }
-  .toprow { gap: 10px; }
-  .top-right { width: 100%; justify-content: space-between; }
-  .monthnav select { padding: 6px 8px; font-size: 14px; min-height: 38px; }
-  .subnav { width: 100%; justify-content: stretch; }
-  .subnav button { flex: 1 1 0; justify-content: center; padding: 8px 10px; font-size: 13.5px; }
+  .toprow { gap: 8px; }
+  .top-right { width: 100%; justify-content: space-between; gap: 6px; }
+  .monthnav { gap: 4px; }
+  .monthnav select { padding: 5px 7px; font-size: 13.5px; min-height: 36px; }
+  .monthnav .btn.icon, .top .btn.icon { width: 36px; min-height: 36px; }
+  .utilbtns { gap: 4px; }
+  .subnav { width: 100%; justify-content: stretch; margin-bottom: 18px; }
+  .subnav button { flex: 1 1 0; justify-content: center; padding: 8px 8px; font-size: 13px; }
 }
 
 @media print {
