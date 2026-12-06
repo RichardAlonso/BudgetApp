@@ -19,7 +19,7 @@ import {
 import { closeModal } from './ui/modal.js';
 import { isOnboardingOpen, onboarding } from './ui/onboarding.js';
 import { DailyUI, vDaily, wireDaily } from './views/daily.js';
-import { extraVals, vForecast, whatIf } from './views/forecast.js';
+import { DebtSimUI, extraVals, getDebtRows, renderDebtSimSummary, vForecast, whatIf } from './views/forecast.js';
 import { vHome } from './views/home.js';
 import { InsightsUI, vInsights } from './views/insights.js';
 import { moveAlloc, PlanUI, vPlan } from './views/plan.js';
@@ -100,16 +100,58 @@ new MutationObserver(() => {
   }
 }).observe(document, { childList: true, subtree: true });
 
-/* Dropdown menu helpers */
+/* Dropdown menu helpers (viewport-clamped so menus never clip off mobile edges) */
+function ensureLangMenu() {
+  let ldd = $('#langMenu');
+  if (ldd) return ldd;
+  const lbtn = $('#langBtn');
+  if (!lbtn) return null;
+  let wrap = lbtn.closest('.menuwrap');
+  if (!wrap) {
+    wrap = document.createElement('div');
+    wrap.className = 'menuwrap';
+    lbtn.parentNode.insertBefore(wrap, lbtn);
+    wrap.appendChild(lbtn);
+  }
+  ldd = document.createElement('div');
+  ldd.id = 'langMenu';
+  ldd.className = 'dropdown lang-dd';
+  ldd.setAttribute('role', 'menu');
+  ldd.hidden = true;
+  wrap.appendChild(ldd);
+  return ldd;
+}
+
 function closeMenu() {
   const dd = $('#moreMenu');
   const btn = $('#moreBtn');
-  if (dd) dd.hidden = true;
+  if (dd) { dd.hidden = true; dd.style.left = ''; dd.style.right = ''; }
   if (btn) btn.setAttribute('aria-expanded', 'false');
   const ldd = $('#langMenu');
   const lbtn = $('#langBtn');
-  if (ldd) ldd.hidden = true;
+  if (ldd) { ldd.hidden = true; ldd.style.left = ''; ldd.style.right = ''; }
   if (lbtn) lbtn.setAttribute('aria-expanded', 'false');
+}
+
+function openDropdown(dd, btn) {
+  if (!dd || !btn) return;
+  const willOpen = dd.hidden;
+  closeMenu();
+  if (!willOpen) return;
+  dd.style.left = '';
+  dd.style.right = '0';
+  dd.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  const r = dd.getBoundingClientRect();
+  if (r.left < 8) {
+    dd.style.right = 'auto';
+    dd.style.left = '0';
+    const r2 = dd.getBoundingClientRect();
+    if (r2.right > window.innerWidth - 8) {
+      const shift = r2.right - (window.innerWidth - 8);
+      dd.style.left = `${Math.max(-r2.left + 8, -shift)}px`;
+    }
+  }
 }
 
 function needsBackupReminder() {
@@ -194,9 +236,12 @@ function renderHeader(T) {
   $('#langBtn').textContent = LANGUAGES[curLang]?.code || 'EN';
   $('#langBtn').setAttribute('aria-label', L('Language', 'Idioma'));
   $('#langBtn').title = LANGUAGES[curLang]?.name || 'English';
-  $('#langMenu').innerHTML = Object.entries(LANGUAGES).map(([k, info]) =>
-    `<button type="button" role="menuitemradio" aria-checked="${curLang === k}" data-act="set-lang" data-id="${k}"><span class="lcode">${info.code}</span><span>${esc(info.name)}</span></button>`
-  ).join('');
+  const langMenuEl = ensureLangMenu();
+  if (langMenuEl) {
+    langMenuEl.innerHTML = Object.entries(LANGUAGES).map(([k, info]) =>
+      `<button type="button" role="menuitemradio" aria-checked="${curLang === k}" data-act="set-lang" data-id="${k}"><span class="lcode">${info.code}</span><span>${esc(info.name)}</span></button>`
+    ).join('');
+  }
 
   $('#themeBtn').setAttribute('aria-label', L('Switch light or dark mode', 'Cambiar modo claro u oscuro'));
   $('#setBtn').setAttribute('aria-label', L('Settings', 'Ajustes'));
@@ -288,11 +333,7 @@ $('#privBtn').onclick = () => {
 };
 $('#langBtn').onclick = (e) => {
   e.stopPropagation();
-  const dd = $('#langMenu');
-  const open = dd.hidden;
-  closeMenu();
-  dd.hidden = !open;
-  $('#langBtn').setAttribute('aria-expanded', String(open));
+  openDropdown(ensureLangMenu(), $('#langBtn'));
 };
 $('#themeBtn').onclick = () => {
   const t = Store.S.settings.theme;
@@ -304,11 +345,7 @@ $('#themeBtn').onclick = () => {
 $('#setBtn').onclick = () => { closeMenu(); settingsModal('look'); };
 $('#moreBtn').onclick = (e) => {
   e.stopPropagation();
-  const dd = $('#moreMenu');
-  const open = dd.hidden;
-  closeMenu();
-  dd.hidden = !open;
-  $('#moreBtn').setAttribute('aria-expanded', String(open));
+  openDropdown($('#moreMenu'), $('#moreBtn'));
 };
 $('#fab').onclick = () => {
   const todayStr = getTodayStr();
@@ -375,6 +412,12 @@ document.addEventListener('click', (ev) => {
         Store.S.settings.lang = id;
         setLocale(Store.S.settings);
         Store.commit();
+      }
+      break;
+    case 'debt-strat':
+      if (id === 'avalanche' || id === 'snowball') {
+        DebtSimUI.strategy = id;
+        render();
       }
       break;
     case 'add-inc': incomeModal(null); break;
@@ -604,6 +647,12 @@ $('#main').addEventListener('input', (ev) => {
     render('search');
     return;
   }
+  if (t.dataset.debtExtra != null) {
+    DebtSimUI.extra = t.value;
+    const out = document.getElementById('debtSimOut');
+    if (out) out.innerHTML = renderDebtSimSummary(getDebtRows(), Store.cur);
+    return;
+  }
   if (t.dataset.extra != null) {
     const sid = t.dataset.extra;
     extraVals[sid] = t.value;
@@ -664,11 +713,11 @@ setInterval(checkDateRollover, 60000);
 
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyLook());
 
-/* Service Worker registration with clean update prompt */
+/* Service Worker registration with clean update prompt (bypass HTTP cache for sw.js) */
 if (HOSTED && 'serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
-      const reg = await navigator.serviceWorker.register('sw.js');
+      const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
       const notify = (w) => { swWaiting = w; Store.swUpdateReady = true; renderBanners(); };
       if (reg.waiting) notify(reg.waiting);
       reg.addEventListener('updatefound', () => {

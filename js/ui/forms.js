@@ -749,27 +749,49 @@ export function assignModal(sid) {
   );
 }
 
-/* ---------- Daily Expense modal (with inline math + quick link shortcut) ---------- */
+/* ---------- Daily Expense modal (with inline math, split across categories, and shared receipt) ---------- */
 export function dailyModal(id, date) {
   const S = Store.S;
+  const lang = getLang();
   const f = id ? findDaily(id) : null;
   if (id && !f) return;
   const todayStr = getTodayStr();
   const it = f ? f.x : { date: date || todayStr, amt: '', cat: S.settings.lastCat || 'groceries', note: '' };
   let cat = dcOf(S, it.cat)?.id || S.settings.dcats[0].id;
   const rcs = [...(it.rc || [])];
+  let splitOn = false;
+  const secondCat = (S.settings.dcats.find((x) => x.id !== cat) || S.settings.dcats[0]).id;
+  let splits = [
+    { cat, amt: '', note: '' },
+    { cat: secondCat, amt: '', note: '' },
+  ];
+
+  const catSelOpts = (sel) => S.settings.dcats.map((dc) => `<option value="${esc(dc.id)}"${dc.id === sel ? ' selected' : ''}>${esc(dc.emoji)} ${esc(dcName(dc, lang))}</option>`).join('');
 
   openModal(
     `<form id="df" novalidate>
-      <h2 id="dlgTitle">${f ? L('Edit daily expense', 'Editar gasto diario') : L('Add a daily expense', 'Añadir un gasto diario')}</h2>
+      <div class="secthead" style="margin-bottom:8px">
+        <h2 id="dlgTitle">${f ? L('Edit daily expense', 'Editar gasto diario') : L('Add a daily expense', 'Añadir un gasto diario')}</h2>
+        <button type="button" class="fchip" id="dsplitBtn" aria-pressed="false">✂ ${L('Split', 'Dividir')}</button>
+      </div>
       ${f ? '' : favRow('data-mfav')}
       <label class="bigamt math-wrap">
-        <span>${L('Amount', 'Monto')} <span class="hint">${L('supports math like 48/2 or 12+4.5', 'acepta cálculos como 48/2 o 12+4.5')}</span></span>
+        <span id="damtLab">${L('Amount', 'Monto')} <span class="hint">${L('supports math like 48/2 or 12+4.5', 'acepta cálculos como 48/2 o 12+4.5')}</span></span>
         <input name="amt" type="text" inputmode="decimal" placeholder="0.00" value="${esc(it.amt)}" autofocus>
         <span id="dmath" class="math-prev" hidden></span>
       </label>
-      ${catChips(cat, 'mcat')}
-      <p class="mute linkhint"><span id="lh">${esc(linkText(it.date.slice(0, 7), cat))}</span> · <button type="button" class="link" id="dlkset" style="color:var(--acc)">${L('Change link', 'Cambiar vínculo')}</button></p>
+      <div id="dsingleCat">
+        ${catChips(cat, 'mcat')}
+        <p class="mute linkhint"><span id="lh">${esc(linkText(it.date.slice(0, 7), cat))}</span> · <button type="button" class="link" id="dlkset" style="color:var(--acc)">${L('Change link', 'Cambiar vínculo')}</button></p>
+      </div>
+      <div id="dsplitBox" class="split-box" hidden>
+        <div class="split-head">
+          <span class="tlab">${L('Split across categories', 'Dividir entre categorías')}</span>
+          <span id="dsplitRem" class="split-rem"></span>
+        </div>
+        <div id="dsplitRows"></div>
+        <button type="button" class="btn small ghost" id="dsplitAdd" style="margin-top:6px">+ ${L('Add category', 'Añadir categoría')}</button>
+      </div>
       <div class="two">
         <label>${L('Date', 'Fecha')}<input type="date" name="date" value="${esc(it.date)}"></label>
         <label>${L('Note', 'Nota')} <span class="hint">${L('optional', 'opcional')}</span><input name="note" maxlength="60" value="${esc(it.note)}" placeholder="${L('e.g. Lunch with Ana', 'p. ej. Comida con Ana')}"></label>
@@ -783,6 +805,94 @@ export function dailyModal(id, date) {
       const rcDraw = wireRcField(d, rcs);
       wireMathInput(fmEl.amt, d.querySelector('#dmath'));
       const lh = () => (d.querySelector('#lh').textContent = linkText((fmEl.date.value || todayStr).slice(0, 7), cat));
+
+      const updateRem = () => {
+        if (!splitOn) return;
+        const tot = parseAmountField(fmEl.amt.value);
+        const sum = r2(splits.reduce((s, x) => s + (parseAmountField(x.amt) > 0 ? parseAmountField(x.amt) : 0), 0));
+        const remEl = d.querySelector('#dsplitRem');
+        if (!(tot > 0)) {
+          remEl.className = 'split-rem mute';
+          remEl.textContent = `${L('Sum', 'Suma')}: ${fm(sum)}`;
+          return;
+        }
+        const rem = r2(tot - sum);
+        if (Math.abs(rem) < 0.005) {
+          remEl.className = 'split-rem ok';
+          remEl.textContent = `✓ ${L('Matches total', 'Cuadra con el total')}`;
+        } else if (rem > 0) {
+          remEl.className = 'split-rem warn';
+          remEl.textContent = L('{amt} remaining', 'Faltan {amt}', { amt: fm(rem) });
+        } else {
+          remEl.className = 'split-rem bad';
+          remEl.textContent = L('{amt} over total', '{amt} de más', { amt: fm(-rem) });
+        }
+      };
+
+      const drawSplits = () => {
+        const box = d.querySelector('#dsplitRows');
+        box.innerHTML = splits.map((sp, i) => `
+          <div class="split-row" data-si="${i}">
+            <select data-sp="cat" aria-label="${L('Category', 'Categoría')}">${catSelOpts(sp.cat)}</select>
+            <input type="text" inputmode="decimal" data-sp="amt" value="${esc(sp.amt)}" placeholder="0.00" aria-label="${L('Amount', 'Monto')}">
+            <input type="text" maxlength="40" data-sp="note" value="${esc(sp.note)}" placeholder="${L('Note (optional)', 'Nota (opcional)')}" aria-label="${L('Note', 'Nota')}">
+            ${splits.length > 2 ? `<button type="button" class="link rmx" data-sp-rm="${i}" aria-label="${L('Remove', 'Quitar')}">×</button>` : '<span></span>'}
+          </div>`).join('');
+        box.querySelectorAll('[data-sp]').forEach((el) => {
+          const idx = +el.closest('[data-si]').dataset.si;
+          const field = el.dataset.sp;
+          const sync = () => {
+            splits[idx][field] = el.value;
+            // Auto-fill the last row when editing the first row in a 2-way split with a known total
+            if (field === 'amt' && splits.length === 2 && idx === 0) {
+              const tot = parseAmountField(fmEl.amt.value);
+              const firstVal = parseAmountField(el.value);
+              if (tot > 0 && firstVal > 0 && firstVal < tot) {
+                const rest = r2(tot - firstVal).toFixed(2);
+                splits[1].amt = rest;
+                const other = box.querySelector('[data-si="1"] [data-sp="amt"]');
+                if (other) other.value = rest;
+              }
+            }
+            updateRem();
+          };
+          el.addEventListener(field === 'cat' ? 'change' : 'input', sync);
+        });
+        box.querySelectorAll('[data-sp-rm]').forEach((b) => (b.onclick = () => {
+          splits.splice(+b.dataset.spRm, 1);
+          drawSplits();
+        }));
+        updateRem();
+      };
+
+      const toggleSplit = () => {
+        splitOn = !splitOn;
+        const btn = d.querySelector('#dsplitBtn');
+        btn.setAttribute('aria-pressed', String(splitOn));
+        d.querySelector('#dsingleCat').hidden = splitOn;
+        d.querySelector('#dsplitBox').hidden = !splitOn;
+        d.querySelector('#damtLab').innerHTML = `${splitOn ? L('Total amount', 'Monto total') : L('Amount', 'Monto')} <span class="hint">${L('supports math like 48/2 or 12+4.5', 'acepta cálculos como 48/2 o 12+4.5')}</span>`;
+        if (splitOn) {
+          splits[0].cat = cat;
+          const tot = parseAmountField(fmEl.amt.value);
+          if (tot > 0 && !splits[0].amt && !splits[1].amt) {
+            const half = r2(tot / 2);
+            splits[0].amt = half.toFixed(2);
+            splits[1].amt = r2(tot - half).toFixed(2);
+          }
+          drawSplits();
+        }
+      };
+
+      d.querySelector('#dsplitBtn').onclick = toggleSplit;
+      d.querySelector('#dsplitAdd').onclick = () => {
+        const usedCats = new Set(splits.map((s) => s.cat));
+        const nextCat = (S.settings.dcats.find((x) => !usedCats.has(x.id)) || S.settings.dcats[0]).id;
+        splits.push({ cat: nextCat, amt: '', note: '' });
+        drawSplits();
+      };
+      fmEl.amt.addEventListener('input', updateRem);
+
       d.querySelectorAll('[data-mcat]').forEach((b) => (b.onclick = () => {
         cat = b.dataset.mcat;
         d.querySelectorAll('[data-mcat]').forEach((x) => x.setAttribute('aria-checked', x === b));
@@ -798,11 +908,53 @@ export function dailyModal(id, date) {
       if (f) d.querySelector('#ddel').onclick = () => { closeModal(); delDaily(id); };
 
       const go = (more) => {
-        const amt = parseAmountField(fmEl.amt.value);
         const dt = pd(fmEl.date.value) ? fmEl.date.value : null;
         const err = (t) => { const e = d.querySelector('#derr'); e.textContent = t; e.hidden = false; };
-        if (!(amt > 0)) return err(L('Enter a valid amount (e.g. 12.50 or 35/2).', 'Escribe un monto válido (p. ej. 12.50 o 35/2).'));
         if (!dt) return err(L('Pick a date.', 'Elige una fecha.'));
+
+        if (splitOn) {
+          const validSplits = [];
+          for (const sp of splits) {
+            const v = parseAmountField(sp.amt);
+            if (v > 0) validSplits.push({ cat: sp.cat, amt: r2(v), note: sp.note.trim() });
+          }
+          if (validSplits.length < 2) {
+            return err(L('Enter amounts for at least 2 split rows.', 'Escribe montos en al menos 2 líneas divididas.'));
+          }
+          const tot = parseAmountField(fmEl.amt.value);
+          const sum = r2(validSplits.reduce((s, x) => s + x.amt, 0));
+          if (tot > 0 && Math.abs(tot - sum) > 0.01) {
+            return err(L('Split amounts ({sum}) must add up to the total ({tot}).', 'Las partes ({sum}) deben sumar el total ({tot}).', { sum: fm(sum), tot: fm(tot) }));
+          }
+          const baseNote = fmEl.note.value.trim();
+          const groupId = 'sg' + uid();
+          const nk = dt.slice(0, 7);
+          Store.checkpoint();
+          if (f) S.months[f.k].daily = S.months[f.k].daily.filter((x) => x !== f.x);
+          const target = ensureMonth(S, nk).daily;
+          for (const sp of validSplits) {
+            const note = [baseNote, sp.note].filter(Boolean).join(' · ');
+            const entry = { id: uid(), date: dt, amt: sp.amt, cat: sp.cat, note, splitGroup: groupId };
+            if (rcs.length) entry.rc = [...rcs];
+            target.push(entry);
+          }
+          S.settings.lastCat = validSplits[0].cat;
+          Store.commit();
+          Store.toast(L('Saved split expense ({n} parts · {amt}).', 'Gasto dividido guardado ({n} partes · {amt}).', { n: validSplits.length, amt: fm(sum) }), true);
+          if (more && !f) {
+            fmEl.amt.value = ''; fmEl.note.value = ''; d.querySelector('#dmath').hidden = true;
+            rcs.length = 0; rcDraw();
+            splits = [{ cat, amt: '', note: '' }, { cat: secondCat, amt: '', note: '' }];
+            drawSplits();
+            fmEl.amt.focus();
+          } else {
+            closeModal();
+          }
+          return;
+        }
+
+        const amt = parseAmountField(fmEl.amt.value);
+        if (!(amt > 0)) return err(L('Enter a valid amount (e.g. 12.50 or 35/2).', 'Escribe un monto válido (p. ej. 12.50 o 35/2).'));
         if (f) {
           Store.checkpoint();
           const nk = dt.slice(0, 7);
@@ -906,13 +1058,8 @@ export function registerSettingsHooks(hooks) {
 }
 
 export function lookPickers(st) {
-  const lang = getLang();
-  const curOpts = CURRENCIES.map((c) => {
-    const sample = nf(currencyLocale(lang, c.code), c.code, {}).format(1234.5);
-    return `<option value="${c.code}"${st.currency === c.code ? ' selected' : ''}>${esc(c.sym)} ${c.code} — ${esc(L(c.en, c.es))} (${esc(sample)})</option>`;
-  }).join('');
   return `<div class="setgrp"><span class="tlab">${L('Language', 'Idioma')}</span><div class="seg" role="group">${Object.entries(LANGUAGES).map(([k, info]) => `<button type="button" data-set="lang" data-v="${k}" aria-pressed="${st.lang === k}">${esc(info.name)}</button>`).join('')}</div></div>
-  <div class="setgrp"><span class="tlab">${L('Currency', 'Moneda')}</span><select class="cursel" data-set-sel="currency" aria-label="${L('Currency', 'Moneda')}">${curOpts}</select></div>
+  <div class="setgrp"><span class="tlab">${L('Currency', 'Moneda')}</span><div class="seg" role="group">${CURRENCIES.map((c) => `<button type="button" data-set="currency" data-v="${c.code}" aria-pressed="${st.currency === c.code}">${esc(c.sym)} ${c.code}</button>`).join('')}</div></div>
   <div class="setgrp"><span class="tlab">${L('Color theme', 'Tema de color')}</span><div class="pals">${Object.entries(PALETTES).map(([k, p]) => `<button type="button" class="pal" data-set="palette" data-v="${k}" aria-pressed="${st.palette === k}" style="--a:${p[2]};--b:${p[3]}"><i></i><span>${L(p[0], p[1])}</span></button>`).join('')}</div></div>
   <div class="setgrp"><span class="tlab">${L('Light or dark', 'Claro u oscuro')}</span><div class="seg" role="group">${[['auto', L('Match device', 'Según el dispositivo')], ['light', L('Light', 'Claro')], ['dark', L('Dark', 'Oscuro')]].map(([k, l]) => `<button type="button" data-set="theme" data-v="${k}" aria-pressed="${st.theme === k}">${l}</button>`).join('')}</div></div>
   <div class="setgrp"><span class="tlab">${L('Type style', 'Tipografía')}</span><div class="seg fonts" role="group">${Object.entries(FONTS).map(([k, f]) => `<button type="button" data-set="font" data-v="${k}" aria-pressed="${st.font === k}" style="font-family:${esc(f[2])}">${L(f[0], f[1])}</button>`).join('')}</div></div>

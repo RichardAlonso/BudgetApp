@@ -1,6 +1,6 @@
 /* Pure CSV import/export with European semicolon delimiter & DD/MM/YYYY auto-detection */
 import { EXP_KEYS, INC_KEYS } from './constants.js';
-import { uid } from './i18n.js';
+import { r2, uid } from './i18n.js';
 import { blankMonth, dcName, dcOf, hasAny } from './math.js';
 
 export const COLS = [
@@ -293,3 +293,165 @@ export function fromCSV(text, { lang = 'en' } = {}) {
   out.count = n;
   return out;
 }
+
+/* ---------- Bank / Credit Card Statement CSV Importer ---------- */
+export function isPlannerCSV(text) {
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const delim = detectDelimiter(clean);
+  const rows = parseCSV(clean, delim);
+  if (!rows.length) return false;
+  const h = rows[0].map((x) => x.trim().toLowerCase());
+  return h.includes('record');
+}
+
+function parseBankDate(raw, dmy = false) {
+  const s = String(raw || '').trim().replace(/^(\d{4}-\d{2}-\d{2})[T\s].*$/, '$1');
+  const norm = normDate(s, dmy);
+  if (norm) return norm;
+  // Support DD.MM.YYYY (Russian / German / European bank exports)
+  let m = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/.exec(s);
+  if (m) {
+    const yr = m[3].length === 2 ? '20' + m[3] : m[3];
+    return `${yr}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  }
+  // Support DD-MM-YYYY or MM-DD-YYYY
+  m = /^(\d{1,2})-(\d{1,2})-(\d{2,4})$/.exec(s);
+  if (m) {
+    const yr = m[3].length === 2 ? '20' + m[3] : m[3];
+    const mo = dmy ? m[2] : m[1];
+    const dy = dmy ? m[1] : m[2];
+    return `${yr}-${mo.padStart(2, '0')}-${dy.padStart(2, '0')}`;
+  }
+  return '';
+}
+
+function parseBankNum(raw, delim) {
+  let v = String(raw || '').trim();
+  if (!v) return NaN;
+  v = v.replace(/[$€₽£₴\u00A0\s]/g, '').replace(/^(MX|CA|R|US)\$/i, '');
+  if (/^\(.*\)$/.test(v)) v = '-' + v.slice(1, -1);
+  if ((delim === ';' || /^-?\d{1,3}(\.\d{3})*,\d{1,2}$/.test(v)) && /,\d{1,2}$/.test(v)) {
+    v = v.replace(/\./g, '').replace(',', '.');
+  } else {
+    v = v.replace(/,/g, '');
+  }
+  const n = +v;
+  return isFinite(n) ? n : NaN;
+}
+
+export function detectBankColumns(headers, sampleRows, delim = ',') {
+  const norm = headers.map((h) => String(h || '').trim().toLowerCase());
+  const findIdx = (re) => norm.findIndex((h) => re.test(h));
+
+  let dateCol = findIdx(/\b(date|fecha|дата|data|trans|post)\b/i);
+  let descCol = findIdx(/(desc|merchant|payee|memo|name|concepto|descrip|описан|назван|libell|comerci|detail)/i);
+  let amtCol = findIdx(/^(amount|monto|importe|сумма|montant|valor|total)$/i);
+  if (amtCol < 0) amtCol = findIdx(/(amount|monto|importe|сумма|montant|valor)/i);
+  const debitCol = findIdx(/(debit|withdrawal|charge|cargo|débito|списан|outflow|spent)/i);
+
+  if (dateCol < 0) {
+    for (let c = 0; c < headers.length; c++) {
+      if (sampleRows.some((r) => parseBankDate(r[c], delim === ';'))) { dateCol = c; break; }
+    }
+  }
+  if (amtCol < 0 && debitCol >= 0) amtCol = debitCol;
+  if (amtCol < 0) {
+    for (let c = 0; c < headers.length; c++) {
+      if (c === dateCol || c === descCol) continue;
+      if (sampleRows.some((r) => isFinite(parseBankNum(r[c], delim)))) { amtCol = c; break; }
+    }
+  }
+  if (descCol < 0) {
+    for (let c = 0; c < headers.length; c++) {
+      if (c !== dateCol && c !== amtCol) { descCol = c; break; }
+    }
+  }
+
+  let neg = 0;
+  let pos = 0;
+  for (const r of sampleRows.slice(0, 30)) {
+    const n = parseBankNum(r[amtCol], delim);
+    if (isFinite(n)) {
+      if (n < 0) neg++;
+      else if (n > 0) pos++;
+    }
+  }
+  const expensesNegative = debitCol >= 0 && amtCol === debitCol ? false : neg >= pos && neg > 0;
+
+  return { dateCol: Math.max(0, dateCol), descCol: Math.max(0, descCol), amtCol: Math.max(0, amtCol), expensesNegative };
+}
+
+const CAT_HINTS = [
+  ['groceries', /grocery|grocer|supermarket|trader joe|whole foods|aldi|lidl|costco|walmart|kroger|safeway|publix|mercadona|carrefour|auchan|пят[её]рочк|магнит|вкусвилл|перекр[её]сток|лента|ашан|supermercado/i],
+  ['coffee', /coffee|starbucks|cafe|café|bakery|donut|dunkin|boba|tea|кофе|пекарн|булочн|boulanger|padaria/i],
+  ['eating', /restaurant|pizza|burger|sushi|taco|mcdonald|chipotle|uber ?eats|doordash|grubhub|deliveroo|яндекс\.?еда|ресторан|столов|кафе|comida|lanchonete|restaurante/i],
+  ['transport', /uber|lyft|taxi|metro|transit|shell|chevron|exxon|gas|fuel|parking|toll|train|airline|delta|united|яндекс\.?такси|метро|азс|бензин|парковк|ржд|sncf|renfe|combust/i],
+  ['health', /pharmacy|cvs|walgreens|clinic|doctor|dental|hospital|med|аптек|клиник|врач|фарм|farmacia|pharmacie|saúde|droga/i],
+  ['shopping', /amazon|target|ikea|zara|h&m|uniqlo|apple\.com|best buy|etsy|ebay|ozon|wildberries|wb|маркет|магазин|compras|fnac|mercado ?livre/i],
+  ['fun', /netflix|spotify|cinema|movie|theater|steam|playstation|xbox|concert|bar|pub|кино|театр|бар|музык|подписк|cine|loisir|lazer/i],
+  ['home', /home depot|lowe|hardware|rent|utility|electric|water|internet|comcast|verizon|leroy|леруа|жкх|связь|интернет|hogar|maison|casa/i],
+];
+
+export function guessDailyCategory(desc, S) {
+  const clean = String(desc || '').trim().toLowerCase();
+  const validIds = new Set((S?.settings?.dcats || []).map((d) => d.id));
+  const fallback = validIds.has('other') ? 'other' : (S?.settings?.dcats?.[0]?.id || 'other');
+  if (!clean) return fallback;
+
+  const counts = {};
+  for (const m of Object.values(S?.months || {})) {
+    for (const x of m.daily || []) {
+      const note = String(x.note || '').trim().toLowerCase();
+      if (note.length >= 3 && (clean.includes(note) || note.includes(clean))) {
+        counts[x.cat] = (counts[x.cat] || 0) + 1;
+      }
+    }
+  }
+  const learned = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  if (learned && (!validIds.size || validIds.has(learned[0]))) return learned[0];
+
+  for (const [catId, re] of CAT_HINTS) {
+    if (re.test(clean) && (!validIds.size || validIds.has(catId))) return catId;
+  }
+  return fallback;
+}
+
+export function parseBankCSV(text, { dateCol, descCol, amtCol, expensesNegative, lang = 'en', S = null } = {}) {
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const delim = detectDelimiter(clean);
+  const rows = parseCSV(clean, delim);
+  if (rows.length < 2) return { headers: rows[0] || [], items: [], delim };
+  const headers = rows[0].map((h) => h.trim());
+  const body = rows.slice(1);
+  const detected = detectBankColumns(headers, body, delim);
+  const dc = dateCol != null ? dateCol : detected.dateCol;
+  const nc = descCol != null ? descCol : detected.descCol;
+  const ac = amtCol != null ? amtCol : detected.amtCol;
+  const negExp = expensesNegative != null ? expensesNegative : detected.expensesNegative;
+  const dmy = detectDMY(body, [dc], delim === ';' || lang === 'es' || lang === 'ru' || lang === 'fr' || lang === 'pt');
+
+  const existing = new Set();
+  for (const m of Object.values(S?.months || {})) {
+    for (const x of m.daily || []) {
+      existing.add(`${x.date}|${r2(x.amt).toFixed(2)}`);
+    }
+  }
+
+  const items = [];
+  for (const r of body) {
+    const date = parseBankDate(r[dc], dmy);
+    const rawAmt = parseBankNum(r[ac], delim);
+    if (!date || !isFinite(rawAmt) || rawAmt === 0) continue;
+    if (negExp && rawAmt > 0) continue;
+    if (!negExp && rawAmt < 0) continue;
+    const amt = r2(Math.abs(rawAmt));
+    if (!(amt > 0)) continue;
+    const note = String(r[nc] ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    const cat = guessDailyCategory(note, S);
+    const dup = existing.has(`${date}|${amt.toFixed(2)}`);
+    items.push({ date, amt, note, cat, dup, selected: !dup });
+  }
+  items.sort((a, b) => b.date.localeCompare(a.date));
+  return { headers, items, delim, mapping: { dateCol: dc, descCol: nc, amtCol: ac, expensesNegative: negExp } };
+}
+

@@ -12,21 +12,15 @@ export const LANGUAGES = {
 };
 
 export const CURRENCIES = [
-  { code: 'USD', sym: '$', en: 'US dollar', es: 'Dólar estadounidense' },
+  { code: 'USD', sym: '$', en: 'US dollar', es: 'Dólar' },
   { code: 'EUR', sym: '€', en: 'Euro', es: 'Euro' },
-  { code: 'RUB', sym: '₽', en: 'Russian ruble', es: 'Rublo ruso' },
-  { code: 'GBP', sym: '£', en: 'British pound', es: 'Libra esterlina' },
-  { code: 'MXN', sym: 'MX$', en: 'Mexican peso', es: 'Peso mexicano' },
-  { code: 'CAD', sym: 'CA$', en: 'Canadian dollar', es: 'Dólar canadiense' },
-  { code: 'BRL', sym: 'R$', en: 'Brazilian real', es: 'Real brasileño' },
-  { code: 'CHF', sym: 'CHF', en: 'Swiss franc', es: 'Franco suizo' },
-  { code: 'PLN', sym: 'zł', en: 'Polish złoty', es: 'Esloti polaco' },
-  { code: 'UAH', sym: '₴', en: 'Ukrainian hryvnia', es: 'Grivna ucraniana' },
-  { code: 'COP', sym: 'COP', en: 'Colombian peso', es: 'Peso colombiano' },
-  { code: 'ARS', sym: 'ARS', en: 'Argentine peso', es: 'Peso argentino' },
+  { code: 'RUB', sym: '₽', en: 'Russian ruble', es: 'Rublo' },
+  { code: 'GBP', sym: '£', en: 'British pound', es: 'Libra' },
+  { code: 'MXN', sym: 'MX$', en: 'Mexican peso', es: 'Peso MX' },
+  { code: 'BRL', sym: 'R$', en: 'Brazilian real', es: 'Real' },
 ];
 
-export const CURRENCY_CODES = CURRENCIES.map((c) => c.code);
+export const CURRENCY_CODES = [...CURRENCIES.map((c) => c.code), 'CAD', 'CHF', 'PLN', 'UAH', 'COP', 'ARS'];
 
 export const DEF_CATS = ['Fixed', 'Variable', 'Debt', 'Savings', 'Subscriptions', 'Miscellaneous'];
 export const CAT_COL = ['#0b5d63', '#3b7fb0', '#c08a2b', '#6f8a3a', '#8c4f7f', '#7d8790', '#b5563c', '#4a5fa8', '#2f8f83', '#a0682f'];

@@ -1,14 +1,18 @@
-/* Hub 4: Forecast — Sub-tabs: Cash Flow (interactive scrubber + timeline) · Debts */
+/* Hub 4: Forecast — Sub-tabs: Cash Flow (interactive scrubber + timeline) · Debts (Avalanche vs. Snowball simulator) */
 import {
   addM, cap, dfmt, esc, fm, kLabel, kp, kShort, L, mName, moN, pluralWord, r2, sDate, wdShort, wk0,
 } from '../i18n.js';
 import {
-  cashflow, catColor, cfStart, debtStart, getMonth, hasData, monthlyAvg, payoff,
+  cashflow, catColor, cfStart, debtPlan, debtStart, getMonth, hasData, monthlyAvg, payoff,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { emptyCard } from './home.js';
 
 export const extraVals = {};
+export const DebtSimUI = {
+  strategy: 'avalanche', // 'avalanche' | 'snowball'
+  extra: '',
+};
 
 export function whatIf(e, B, P, base, x) {
   if (!(x > 0)) return L('Type an amount to see how much sooner you’d be debt-free.', 'Escribe un monto para ver cuánto antes terminarías de pagar.');
@@ -27,6 +31,52 @@ export function whatIf(e, B, P, base, x) {
     mo: moN(sv),
     int: fm(base.int - po.int),
   });
+}
+
+export function renderDebtSimSummary(rows, cur) {
+  const live = rows.filter((r) => r.B > 0.005);
+  if (!live.length) return '';
+  const debtsInput = live.map((r) => ({ sid: r.e.sid, name: r.e.name, balance: r.B, apr: +r.e.debtApr || 0, minPay: r.P }));
+  const extra = Math.max(0, +DebtSimUI.extra || 0);
+  const strat = DebtSimUI.strategy;
+  const plan = debtPlan(debtsInput, strat, extra);
+  const otherStrat = strat === 'avalanche' ? 'snowball' : 'avalanche';
+  const other = debtPlan(debtsInput, otherStrat, extra);
+  const base = debtPlan(debtsInput, 'none', 0);
+
+  if (plan.stalled || !plan.months) {
+    return `<p class="bad" style="margin:12px 0 0">${L('Total monthly payments do not cover interest yet. Raise payments or add an extra monthly amount above.', 'Los pagos mensuales aún no cubren los intereses. Sube los pagos o añade un extra mensual arriba.')}</p>`;
+  }
+
+  const freeDate = kLabel(addM(cur, Math.max(0, plan.months - 1)));
+  const savedInt = !base.stalled ? r2(Math.max(0, base.interest - plan.interest)) : 0;
+  const savedMo = !base.stalled && base.months ? Math.max(0, base.months - plan.months) : 0;
+
+  let compareNote = '';
+  if (live.length > 1 && !other.stalled) {
+    const diff = r2(other.interest - plan.interest);
+    if (diff > 1) {
+      compareNote = strat === 'avalanche'
+        ? L('Avalanche saves <b>{amt}</b> more in interest than Snowball.', 'Avalancha ahorra <b>{amt}</b> más en intereses que Bola de nieve.', { amt: fm(diff) })
+        : L('Snowball pays off your first debt faster, while Avalanche would save <b>{amt}</b> more in interest.', 'Bola de nieve liquida tu primera deuda antes, mientras que Avalancha ahorraría <b>{amt}</b> más en intereses.', { amt: fm(-diff) });
+    } else if (diff < -1) {
+      compareNote = L('Snowball pays off your first debt faster, while Avalanche would save <b>{amt}</b> more in interest.', 'Bola de nieve liquida tu primera deuda antes, mientras que Avalancha ahorraría <b>{amt}</b> más en intereses.', { amt: fm(-diff) });
+    } else {
+      compareNote = L('Both strategies cost about the same in interest for your debts.', 'Ambas estrategias cuestan casi lo mismo en intereses con tus deudas.');
+    }
+  }
+
+  const orderHtml = plan.order.map((d, idx) =>
+    `<li><span class="sim-step">${idx + 1}</span><b>${esc(d.name)}</b><span class="mute">${d.apr}% ${L('APR', 'TAE')}</span><span class="num">${d.paidMonth ? kShort(addM(cur, d.paidMonth - 1)) : '—'}</span></li>`
+  ).join('');
+
+  return `<div class="figs cf3" style="margin-top:14px">
+      <div class="fig"><b>${esc(freeDate)}</b><span>${L('Debt-free in {mo}', 'Sin deudas en {mo}', { mo: moN(plan.months) })}</span></div>
+      <div class="fig"><b>${fm(plan.interest)}</b><span>${L('Total interest with rollover', 'Intereses totales con arrastre')}</span></div>
+      <div class="fig"><b class="${savedInt > 0.5 || savedMo > 0 ? 'ok' : ''}">${savedInt > 0.5 ? fm(savedInt) : fm(0)}</b><span>${savedMo > 0 ? L('Saved · {mo} sooner', 'Ahorrado · {mo} antes', { mo: moN(savedMo) }) : L('Interest saved vs. minimums', 'Intereses ahorrados vs. mínimos')}</span></div>
+    </div>
+    ${compareNote ? `<p class="mute" style="margin:10px 0 0;font-size:14px">${compareNote}</p>` : ''}
+    ${plan.order.length > 1 ? `<ol class="sim-order">${orderHtml}</ol>` : ''}`;
 }
 
 function vCashflow() {
@@ -69,6 +119,18 @@ function vCashflow() {
     <p class="mute" style="font-size:13px">${L('Money for bills that come every few months is shown leaving checking on the paycheck that funds it, as if you move it to savings.', 'El dinero para pagos que llegan cada varios meses sale de la cuenta con el cobro que lo financia, como si lo pasaras a ahorros.')} ${C.loose ? L('Items with no paycheck assigned are shown on the 1st.', 'Lo que no tiene cobro asignado aparece el día 1.') : ''}</p>`;
 }
 
+export function getDebtRows() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const m = getMonth(S, cur);
+  const list = m.expenses.filter((e) => e.debtBal != null);
+  return list.map((e) => {
+    const B = debtStart(S, e, cur, Store.memo);
+    const P = r2(monthlyAvg(e));
+    return { e, B, P, po: payoff(B, e.debtApr, P) };
+  });
+}
+
 function vDebts() {
   const S = Store.S;
   const cur = Store.cur;
@@ -81,7 +143,7 @@ function vDebts() {
   if (!list.length) {
     return `<div class="empty"><h2>${L('Track what you owe', 'Sigue lo que debes')}</h2><p>${L('Add a bill in the Debt category, tick “Track the balance and interest”, and enter the balance and rate. You’ll see your payoff date, the interest left, and how much sooner extra payments get you there.', 'Añade un pago en la categoría Deudas, marca “Seguir el saldo y los intereses” y escribe el saldo y la tasa. Verás cuándo terminas, los intereses que faltan y cuánto antes llegas pagando de más.')}</p><div class="row"><button class="btn primary" data-act="add-exp" data-cat="Debt">${L('+ Add a debt', '+ Añadir una deuda')}</button></div>${add}</div>`;
   }
-  const rows = list.map((e) => { const B = debtStart(S, e, cur, Store.memo); const P = r2(monthlyAvg(e)); return { e, B, P, po: payoff(B, e.debtApr, P) }; });
+  const rows = getDebtRows();
   const tot = r2(rows.reduce((s, r) => s + r.B, 0));
   const totP = r2(rows.reduce((s, r) => s + r.P, 0));
   const totI = r2(rows.reduce((s, r) => s + (r.po ? r.po.int : 0), 0));
@@ -89,11 +151,22 @@ function vDebts() {
   const maxN = Math.max(1, ...rows.map((r) => (r.po ? r.po.n : 0)));
   const free = never.length ? null : maxN;
   const live = rows.filter((r) => r.B > 0.005);
-  const hi = [...live].sort((a, b) => (+b.e.debtApr || 0) - (+a.e.debtApr || 0))[0];
-  const lo = [...live].sort((a, b) => a.B - b.B)[0];
-  const strat = live.length > 1
-    ? `<p class="say">${L('Have extra money? Put it toward <b>{name}</b> first. It has the highest rate ({apr}%), so it saves you the most interest.', '¿Tienes dinero extra? Ponlo primero en <b>{name}</b>. Tiene la tasa más alta ({apr}%), así que te ahorra más intereses.', { name: esc(hi.e.name), apr: +hi.e.debtApr || 0 })} ${lo !== hi ? L('If you’d rather get a quick win, paying off <b>{name}</b> (smallest balance) first works too.', 'Si prefieres una victoria rápida, terminar primero <b>{name}</b> (el saldo más pequeño) también funciona.', { name: esc(lo.e.name) }) : ''}</p>`
+
+  const simCard = live.length
+    ? `<section class="sect debt-sim">
+        <div class="secthead">
+          <h2>${L('Payoff strategy simulator', 'Simulador de estrategia')}</h2>
+          <div class="fchips" role="group">
+            <button type="button" class="fchip" data-act="debt-strat" data-id="avalanche" aria-pressed="${DebtSimUI.strategy === 'avalanche'}">🏔 ${L('Avalanche (least interest)', 'Avalancha (menos intereses)')}</button>
+            <button type="button" class="fchip" data-act="debt-strat" data-id="snowball" aria-pressed="${DebtSimUI.strategy === 'snowball'}">⛄ ${L('Snowball (quick wins)', 'Bola de nieve (victorias rápidas)')}</button>
+          </div>
+        </div>
+        <p class="mute" style="margin:0 0 12px;font-size:14px">${L('As each debt is paid off, its monthly payment automatically rolls into the next one.', 'A medida que terminas cada deuda, su pago mensual pasa automáticamente a la siguiente.')}</p>
+        <label class="wi">${L('Extra budget across all debts each month', 'Presupuesto extra mensual para todas las deudas')} <input type="number" step="10" min="0" inputmode="decimal" data-debt-extra="1" value="${esc(DebtSimUI.extra)}" placeholder="100"></label>
+        <div id="debtSimOut">${renderDebtSimSummary(rows, cur)}</div>
+      </section>`
     : '';
+
   const tl = rows.map((r) => `<div class="brow"><span>${esc(r.e.name)}</span><div class="track" style="height:18px"><i style="width:${r.po ? Math.max(2, (r.po.n / maxN) * 100) : 100}%;background:${r.po ? catColor(S, 'Debt') : 'var(--bad)'}"></i></div><small>${r.B <= 0.005 ? L('Paid off', 'Pagada') : r.po ? `${kShort(addM(cur, r.po.n - 1))} · ${r.po.n} ${L('mo', 'm')}` : `<span class="bad">${L('Never at this payment', 'Nunca con este pago')}</span>`}</small></div>`).join('');
   const cards = rows.map((r) => {
     const e = r.e;
@@ -108,7 +181,7 @@ function vDebts() {
       <div><p class="kicker">${L('Debt-free by', 'Sin deudas en')}</p><div class="big${free ? '' : ' neg'}">${free ? esc(kShort(addM(cur, free - 1))) : L('Not yet', 'Aún no')}</div><p class="say">${free ? L('{mo} from now if you keep paying {amt} a month across {n} {word}.', 'Dentro de {mo} si sigues pagando {amt} al mes entre {n} {word}.', { mo: moN(free), amt: fm(totP), n: rows.length, word: pluralWord(rows.length, 'debt') }) : L('{names} won’t shrink at the current payment. Raise it above the monthly interest.', '{names} no baja con el pago actual. Súbelo por encima de los intereses mensuales.', { names: esc(never.map((r) => r.e.name).join(', ')) })}</p></div>
       <div class="figs"><div class="fig"><b>${fm(tot)}</b><span>${L('Total owed', 'Total adeudado')}</span></div><div class="fig"><b>${fm(totP)}</b><span>${L('Paying each month', 'Pagas cada mes')}</span></div><div class="fig"><b>${fm(totI)}</b><span>${L('Interest still to pay', 'Intereses por pagar')}</span></div><div class="fig"><b>${rows.length}</b><span>${L('Debts tracked', 'Deudas seguidas')}</span></div></div>
     </section>
-    ${strat}
+    ${simCard}
     <section class="sect"><div class="secthead"><h2>${L('Payoff timeline', 'Calendario de pago')}</h2><span class="mute">${L('bar length is months left', 'el largo de la barra son los meses que faltan')}</span></div><div class="bars">${tl}</div></section>
     <section class="sect"><div class="secthead"><h2>${L('Your debts', 'Tus deudas')}</h2><button class="btn" data-act="add-exp" data-cat="Debt">${L('+ Add a debt', '+ Añadir una deuda')}</button></div>${add}<div class="dcards">${cards}</div>
       <p class="mute" style="font-size:13px">${L('Balances move forward each month using what you paid (your actual amount, or the planned one). Interest is estimated monthly from the APR, so your statement may differ slightly.', 'Los saldos avanzan cada mes según lo que pagaste (el monto real o el previsto). Los intereses se estiman cada mes a partir de la TAE, así que tu extracto puede variar un poco.')}</p>

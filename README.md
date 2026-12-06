@@ -1,6 +1,6 @@
 # Monthly Budget Planner
 
-A calm, offline-first household budget planner with paycheck envelopes, daily-spending calendar & search, receipt storage, cash-flow forecasting, 5 languages (English, Spanish, Russian, French, Portuguese), and 12 currencies (USD, EUR, RUB, GBP, MXN, CAD, BRL, CHF, PLN, UAH, COP, ARS). Built with zero-build standard ES modules and ready for GitHub Pages.
+A calm, offline-first household budget planner with paycheck envelopes, daily-spending calendar & search, split transactions, bank CSV statement import, receipt storage, cash-flow forecasting, Avalanche/Snowball debt simulator, 5 languages (English, Spanish, Russian, French, Portuguese), and 6 currencies (USD, EUR, RUB, GBP, MXN, BRL). Built with zero-build standard ES modules and ready for GitHub Pages.
 
 All data stays locally on your device (with a clean `StorageAdapter` boundary in `js/storage.js` ready for future sync).
 

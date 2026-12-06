@@ -422,6 +422,103 @@ export function payoff(B, apr, P) {
   return { n, int: r2(int) };
 }
 
+/* Portfolio-level debt payoff simulator (Avalanche = highest APR, Snowball = lowest balance, none = minimums only) */
+export function debtPlan(debts, strategy = 'avalanche', extraMonthly = 0) {
+  const extra = Math.max(0, +extraMonthly || 0);
+  const state = debts
+    .filter((d) => (+d.balance || 0) > 0.005)
+    .map((d) => ({
+      sid: d.sid,
+      name: d.name,
+      bal: +d.balance || 0,
+      apr: +d.apr || 0,
+      minPay: Math.max(0, +d.minPay || 0),
+      paidMonth: null,
+      intPaid: 0,
+    }));
+
+  if (!state.length) return { months: 0, interest: 0, order: [], stalled: false };
+
+  const orderBy = (arr) => {
+    const active = arr.filter((d) => d.bal > 0.005);
+    if (strategy === 'snowball') {
+      active.sort((a, b) => a.bal - b.bal || b.apr - a.apr);
+    } else {
+      active.sort((a, b) => b.apr - a.apr || a.bal - b.bal);
+    }
+    return active;
+  };
+
+  let months = 0;
+  let totalInt = 0;
+  let stalled = false;
+  const maxMonths = 600;
+
+  while (state.some((d) => d.bal > 0.005) && months < maxMonths) {
+    months++;
+    let totalInterestThisMonth = 0;
+    let totalPaidThisMonth = 0;
+    let freedPool = strategy === 'none' ? 0 : extra;
+
+    // 1. Accrue monthly interest
+    for (const d of state) {
+      if (d.bal <= 0.005) {
+        if (strategy !== 'none') freedPool += d.minPay;
+        continue;
+      }
+      const interest = d.bal * (d.apr / 1200);
+      d.bal += interest;
+      d.intPaid += interest;
+      totalInt += interest;
+      totalInterestThisMonth += interest;
+    }
+
+    // 2. Pay minimums on all active debts; unused minimum spills into pool when rolling over
+    for (const d of state) {
+      if (d.bal <= 0.005) continue;
+      const pay = Math.min(d.bal, d.minPay);
+      d.bal -= pay;
+      totalPaidThisMonth += pay;
+      if (strategy !== 'none' && d.minPay > pay + 0.005) {
+        freedPool += d.minPay - pay;
+      }
+      if (d.bal <= 0.005) {
+        d.bal = 0;
+        if (d.paidMonth == null) d.paidMonth = months;
+      }
+    }
+
+    // 3. Apply extra + rolled-over payments in strategy order
+    if (strategy !== 'none' && freedPool > 0.005) {
+      for (const d of orderBy(state)) {
+        if (freedPool <= 0.005) break;
+        const pay = Math.min(d.bal, freedPool);
+        d.bal -= pay;
+        freedPool -= pay;
+        totalPaidThisMonth += pay;
+        if (d.bal <= 0.005) {
+          d.bal = 0;
+          if (d.paidMonth == null) d.paidMonth = months;
+        }
+      }
+    }
+
+    if (totalPaidThisMonth <= totalInterestThisMonth + 0.005 && state.some((d) => d.bal > 0.005)) {
+      stalled = true;
+      break;
+    }
+  }
+
+  if (state.some((d) => d.bal > 0.005)) stalled = true;
+  const order = [...state].sort((a, b) => (a.paidMonth ?? 9999) - (b.paidMonth ?? 9999));
+  return {
+    months: stalled ? null : months,
+    interest: r2(totalInt),
+    order: order.map((d) => ({ sid: d.sid, name: d.name, apr: d.apr, paidMonth: d.paidMonth, intPaid: r2(d.intPaid) })),
+    stalled,
+  };
+}
+
 /* Fixed: respects e.goalAsOf so updating goalSaved in a later month never double-counts prior months */
 export function goalProgress(S, e, k, memo = {}) {
   let s = +e.goalSaved || 0;
