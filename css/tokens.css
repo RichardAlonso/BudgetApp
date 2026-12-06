@@ -139,6 +139,7 @@
 
 /* Privacy blur mode: softly masks monetary figures when viewing in public */
 :root[data-privacy="blur"] .mv,
+:root[data-privacy="blur"] .mv-svg,
 :root[data-privacy="blur"] .big,
 :root[data-privacy="blur"] .fig b,
 :root[data-privacy="blur"] .env header .amt,
@@ -149,13 +150,25 @@
 :root[data-privacy="blur"] .ab,
 :root[data-privacy="blur"] .num,
 :root[data-privacy="blur"] .cval b,
+:root[data-privacy="blur"] .cval small,
 :root[data-privacy="blur"] .brow small,
 :root[data-privacy="blur"] .dcard dd,
+:root[data-privacy="blur"] .dcard p,
+:root[data-privacy="blur"] .dcard .wir,
 :root[data-privacy="blur"] .fav b,
 :root[data-privacy="blur"] .ev b,
 :root[data-privacy="blur"] .chip,
 :root[data-privacy="blur"] .legend .mute,
 :root[data-privacy="blur"] .chart-readout b,
+:root[data-privacy="blur"] .limits .lim,
+:root[data-privacy="blur"] .xnote,
+:root[data-privacy="blur"] .goals li .mute,
+:root[data-privacy="blur"] .prog small,
+:root[data-privacy="blur"] .cathead .mute,
+:root[data-privacy="blur"] .secthead .row .mute,
+:root[data-privacy="blur"] input.cell,
+:root[data-privacy="blur"] input[data-startbal],
+:root[data-privacy="blur"] input[data-extra],
 :root[data-privacy="blur"] #sub {
   filter: blur(7px);
   user-select: none;

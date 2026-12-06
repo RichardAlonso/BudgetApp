@@ -1,6 +1,6 @@
-/* 5-step onboarding wizard with live theme preview */
-import { FONTS, GOALS, PALETTES } from '../constants.js';
-import { esc, fm, getLang, kLabel, L, nf, r2, setLocale, uid, wdShort } from '../i18n.js';
+/* 5-step onboarding wizard with live theme preview, 5 languages, and 12 currencies */
+import { CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES } from '../constants.js';
+import { currencyLocale, esc, fm, getLang, kLabel, L, nf, r2, setLocale, uid, wdShort } from '../i18n.js';
 import { dcName, dcOf, ensureMonth, getMonth, hasAny } from '../math.js';
 import { newDailyLine, seed } from '../seed.js';
 import { Store } from '../storage.js';
@@ -41,15 +41,12 @@ function drawOb() {
       <h1>${L('Let’s set up your budget', 'Vamos a preparar tu presupuesto')}</h1>
       <p class="mute">${L('A few quick choices. You can change all of them later in Settings.', 'Unas pocas elecciones rápidas. Puedes cambiarlas todas después en Ajustes.')}</p>
       <h2 class="ob-q">${L('Which language do you prefer?', '¿Qué idioma prefieres?')}</h2>
-      <div class="ob-opts two">${[['en', 'EN', 'English', 'Dates, money and labels in English'], ['es', 'ES', 'Español', 'Fechas, dinero y textos en español']].map(([k, mono, l, d]) => `<button class="ob-opt" data-ob="lang" data-v="${k}" aria-pressed="${st.lang === k}"><span class="mono">${mono}</span><b>${l}</b><span class="mute">${d}</span></button>`).join('')}</div>`;
+      <div class="ob-opts grid3">${Object.entries(LANGUAGES).map(([k, info]) => `<button class="ob-opt" data-ob="lang" data-v="${k}" aria-pressed="${st.lang === k}"><span class="mono">${info.code}</span><b>${esc(info.name)}</b><span class="mute">${esc(info.desc)}</span></button>`).join('')}</div>`;
   } else if (o.step === 1) {
-    const fx = (c) => {
-      const loc = lang === 'es' ? (c === 'EUR' ? 'es-ES' : 'es-US') : 'en-US';
-      return nf(loc, c, {}).format(1234.5);
-    };
+    const fx = (c) => nf(currencyLocale(lang, c), c, {}).format(1234.5);
     body = `<h1>${L('Your currency', 'Tu moneda')}</h1>
       <p class="mute">${L('Amounts across the app will use it.', 'Todos los montos de la app la usarán.')}</p>
-      <div class="ob-opts two">${[['USD', '$', L('US dollar', 'Dólar estadounidense')], ['EUR', '€', L('Euro', 'Euro')]].map(([k, sym, l]) => `<button class="ob-opt" data-ob="currency" data-v="${k}" aria-pressed="${st.currency === k}"><span class="mono">${sym}</span><b>${l}</b><span class="mute">${fx(k)}</span></button>`).join('')}</div>`;
+      <div class="ob-opts grid3">${CURRENCIES.map((c) => `<button class="ob-opt" data-ob="currency" data-v="${c.code}" aria-pressed="${st.currency === c.code}"><span class="mono">${esc(c.sym)}</span><b>${esc(L(c.en, c.es))}</b><span class="mute">${fx(c.code)}</span></button>`).join('')}</div>`;
   } else if (o.step === 2) {
     body = `<h1>${L('Make it yours', 'Hazlo tuyo')}</h1>
       <p class="mute">${L('Pick colors and a style. The preview updates as you go.', 'Elige colores y un estilo. La vista previa cambia al instante.')}</p>
@@ -65,8 +62,8 @@ function drawOb() {
   } else {
     body = `<h1>${L('You’re all set', '¡Todo listo!')}</h1>
       <ul class="ob-sum">
-        <li><span>${L('Language', 'Idioma')}</span><b>${st.lang === 'es' ? 'Español' : 'English'}</b></li>
-        <li><span>${L('Currency', 'Moneda')}</span><b>${st.currency}</b></li>
+        <li><span>${L('Language', 'Idioma')}</span><b>${esc(LANGUAGES[st.lang]?.name || 'English')}</b></li>
+        <li><span>${L('Currency', 'Moneda')}</span><b>${esc(st.currency)}</b></li>
         <li><span>${L('Theme', 'Tema')}</span><b>${L(PALETTES[st.palette][0], PALETTES[st.palette][1])} · ${L(FONTS[st.font][0], FONTS[st.font][1])}</b></li>
         <li><span>${L('Goals', 'Metas')}</span><b>${[...o.goals].map((g) => GOALS[g][0]).join(' ') || '—'}</b></li>
       </ul>

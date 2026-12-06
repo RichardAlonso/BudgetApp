@@ -1,21 +1,35 @@
-/* Bilingual EN/ES formatting, dynamic date helpers, and lazy Google Font loading */
-import { CAT_ES, FONTS } from './constants.js';
+/* Multi-language (EN/ES/RU/FR/PT) formatting, 12 currencies, Russian-aware plurals, dynamic date helpers */
+import { CAT_NAMES, CURRENCY_CODES, FONTS, LANGUAGES } from './constants.js';
+import { FR } from './locales/fr.js';
+import { PT } from './locales/pt.js';
+import { RU } from './locales/ru.js';
+
+const DICTS = { ru: RU, fr: FR, pt: PT };
 
 let LANG = 'en';
 let LOC = 'en-US';
+let CUR_CODE = 'USD';
 let money = null;
 let money0 = null;
 const loadedFonts = new Set(['classic']);
 
 export function getLang() { return LANG; }
 export function getLoc() { return LOC; }
+export function getCurrency() { return CUR_CODE; }
 
-export function L(en, es) {
-  return LANG === 'es' ? es : en;
+export function L(en, es, vars) {
+  let out;
+  if (LANG === 'es') out = es;
+  else if (LANG === 'en') out = en;
+  else out = DICTS[LANG]?.[en] ?? en;
+  if (vars && out) {
+    out = out.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  }
+  return out;
 }
 
 export function tc(c) {
-  return LANG === 'es' && CAT_ES[c] ? CAT_ES[c] : c;
+  return CAT_NAMES[LANG]?.[c] || c;
 }
 
 export function cap(s) {
@@ -30,12 +44,21 @@ export function nf(nloc, c, o = {}) {
   }
 }
 
+export function currencyLocale(lang, c) {
+  if (lang === 'ru') return 'ru-RU';
+  if (lang === 'fr') return c === 'CAD' ? 'fr-CA' : c === 'CHF' ? 'fr-CH' : 'fr-FR';
+  if (lang === 'pt') return c === 'EUR' ? 'pt-PT' : 'pt-BR';
+  if (lang === 'es') return c === 'EUR' ? 'es-ES' : c === 'MXN' ? 'es-MX' : c === 'ARS' ? 'es-AR' : c === 'COP' ? 'es-CO' : 'es-US';
+  return c === 'GBP' ? 'en-GB' : c === 'CAD' ? 'en-CA' : 'en-US';
+}
+
 export function setLocale(settings) {
   const s = settings || {};
-  LANG = s.lang === 'es' ? 'es' : 'en';
-  LOC = LANG === 'es' ? 'es-ES' : 'en-US';
-  const c = s.currency === 'EUR' ? 'EUR' : 'USD';
-  const nloc = LANG === 'es' ? (c === 'EUR' ? 'es-ES' : 'es-US') : 'en-US';
+  LANG = LANGUAGES[s.lang] ? s.lang : 'en';
+  LOC = LANGUAGES[LANG].loc;
+  const c = CURRENCY_CODES.includes(s.currency) ? s.currency : 'USD';
+  CUR_CODE = c;
+  const nloc = currencyLocale(LANG, c);
   money = nf(nloc, c, {});
   money0 = nf(nloc, c, { maximumFractionDigits: 0, minimumFractionDigits: 0 });
   if (typeof document !== 'undefined') document.documentElement.lang = LANG;
@@ -59,7 +82,7 @@ export const r2 = (n) => Math.round((+n || 0) * 100) / 100;
 export const fm = (n) => money.format(r2(n));
 export const fm0 = (n) => money0.format(Math.round(+n || 0));
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const uid = () => Math.random().toString(36).slice(2, 10);
+export const uid = () => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID().slice(0, 12) : Math.random().toString(36).slice(2, 10));
 
 /* Pure UTC date helpers */
 export const pd = (s) => {
@@ -103,7 +126,7 @@ export const getCurrentMonthKey = (now = getToday()) => mk(now.getFullYear(), no
 /* Localized date labels */
 export const mName = (i) => cap(new Date(Date.UTC(2000, i, 1)).toLocaleDateString(LOC, { timeZone: 'UTC', month: 'long' }));
 export const mShort = (i) => cap(new Date(Date.UTC(2000, i, 1)).toLocaleDateString(LOC, { timeZone: 'UTC', month: 'short' }).replace('.', ''));
-export const wk0 = () => (LANG === 'es' ? 1 : 0);
+export const wk0 = () => LANGUAGES[LANG]?.weekStart ?? 0;
 export const wdShort = () => {
   const o = [];
   for (let i = 0; i < 7; i++) {
@@ -115,21 +138,61 @@ export const wdShort = () => {
 export const kLabel = (k) => { const [y, m] = kp(k); return `${mName(m)} ${y}`; };
 export const kShort = (k) => { const [y, m] = kp(k); return `${mShort(m)} ${y}`; };
 export const dfmt = (t, o) => new Date(t).toLocaleDateString(LOC, { timeZone: 'UTC', ...o });
-export const sDate = (t) => dfmt(t, { month: 'short', day: 'numeric' });
-export const wDate = (t) => dfmt(t, { weekday: 'short', month: 'short', day: 'numeric' });
+export const sDate = (t) => dfmt(t, { month: 'short', day: 'numeric' }).replace(/\.$/, '');
+export const wDate = (t) => dfmt(t, { weekday: 'short', month: 'short', day: 'numeric' }).replace(/\.$/, '');
 export const lDate = (t) => dfmt(t, { month: 'short', day: 'numeric', year: 'numeric' });
 export const fDate = (t) => cap(dfmt(t, { weekday: 'long', month: 'long', day: 'numeric' }));
 export const wkday = (t) => dfmt(t, { weekday: 'long' });
+
 export const ord = (n) => {
   n = +n;
-  if (LANG === 'es') return String(n);
+  if (LANG === 'fr') return n === 1 ? '1er' : String(n);
+  if (LANG === 'ru') return `${n}-е`;
+  if (LANG !== 'en') return String(n);
   const s = ['th', 'st', 'nd', 'rd'];
   const v = n % 100;
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 };
-export const plural = (n, en1, enN, es1, esN) => (n === 1 ? L(en1, es1) : L(enN, esN));
-export const moN = (n) => L(`${n} month${n > 1 ? 's' : ''}`, `${n} mes${n > 1 ? 'es' : ''}`);
-export const rcN = (n) => `${n} ${plural(n, 'receipt', 'receipts', 'recibo', 'recibos')}`;
+
+/* Russian 3-form Slavic plural rule (1 / 2-4 / 5+) */
+function ruPick(n, one, few, many) {
+  const a = Math.abs(Math.trunc(+n || 0));
+  const m10 = a % 10;
+  const m100 = a % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
+const PLURALS = {
+  month: { en: ['month', 'months'], es: ['mes', 'meses'], ru: ['месяц', 'месяца', 'месяцев'], fr: ['mois', 'mois'], pt: ['mês', 'meses'] },
+  day: { en: ['day', 'days'], es: ['día', 'días'], ru: ['день', 'дня', 'дней'], fr: ['jour', 'jours'], pt: ['dia', 'dias'] },
+  receipt: { en: ['receipt', 'receipts'], es: ['recibo', 'recibos'], ru: ['чек', 'чека', 'чеков'], fr: ['reçu', 'reçus'], pt: ['recibo', 'recibos'] },
+  entry: { en: ['entry', 'entries'], es: ['gasto', 'gastos'], ru: ['запись', 'записи', 'записей'], fr: ['dépense', 'dépenses'], pt: ['registro', 'registros'] },
+  item: { en: ['item', 'items'], es: ['partida', 'partidas'], ru: ['пункт', 'пункта', 'пунктов'], fr: ['poste', 'postes'], pt: ['item', 'itens'] },
+  paycheck: { en: ['paycheck', 'paychecks'], es: ['cobro', 'cobros'], ru: ['выплата', 'выплаты', 'выплат'], fr: ['paie', 'paies'], pt: ['pagamento', 'pagamentos'] },
+  expense: { en: ['expense', 'expenses'], es: ['gasto', 'gastos'], ru: ['расход', 'расхода', 'расходов'], fr: ['dépense', 'dépenses'], pt: ['despesa', 'despesas'] },
+  Expense: { en: ['Expense', 'Expenses'], es: ['Gasto', 'Gastos'], ru: ['Расход', 'Расхода', 'Расходов'], fr: ['Dépense', 'Dépenses'], pt: ['Despesa', 'Despesas'] },
+  debt: { en: ['debt', 'debts'], es: ['deuda', 'deudas'], ru: ['долг', 'долга', 'долгов'], fr: ['dette', 'dettes'], pt: ['dívida', 'dívidas'] },
+  bill: { en: ['bill', 'bills'], es: ['pago', 'pagos'], ru: ['счёт', 'счёта', 'счетов'], fr: ['facture', 'factures'], pt: ['conta', 'contas'] },
+};
+
+export function pluralWord(n, key) {
+  const row = PLURALS[key];
+  if (!row) return key;
+  const forms = row[LANG] || row.en;
+  if (LANG === 'ru' && forms.length === 3) return ruPick(n, forms[0], forms[1], forms[2]);
+  return Math.abs(n) === 1 ? forms[0] : forms[1];
+}
+
+export const plural = (n, en1, enN, es1, esN) => {
+  if (PLURALS[en1]) return pluralWord(n, en1);
+  return n === 1 ? L(en1, es1) : L(enN, esN);
+};
+
+export const moN = (n) => `${n} ${pluralWord(n, 'month')}`;
+export const dayN = (n) => `${n} ${pluralWord(n, 'day')}`;
+export const rcN = (n) => `${n} ${pluralWord(n, 'receipt')}`;
 
 export const fqInc = () => ({
   biweekly: L('Every 2 weeks', 'Cada 2 semanas'),

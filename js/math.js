@@ -11,7 +11,8 @@ export const keepMonth = (m) => !!m && (hasAny(m) || m.startBal != null || Objec
 
 export const dcDef = (id) => DCAT_DEF.find((x) => x.id === id);
 export const dcOf = (S, id) => S.settings.dcats.find((d) => d.id === id) || S.settings.dcats.find((d) => d.id === 'other') || S.settings.dcats[0];
-export const dcName = (dc, lang = 'en') => (dc ? (dc.name || (dcDef(dc.id) ? dcDef(dc.id)[lang] : dc.id)) : (lang === 'es' ? 'Otros' : 'Other'));
+export const dcName = (dc, lang = 'en') => (dc ? (dc.name || (dcDef(dc.id) ? (dcDef(dc.id)[lang] || dcDef(dc.id).en) : dc.id)) : L('Other', 'Otros'));
+export const isOccurrencePaid = (e, dateStr) => !!e && (!!e.paid || (Array.isArray(e.paidDates) && !!dateStr && e.paidDates.includes(dateStr)));
 
 export function catColor(S, c) {
   if (S.settings.catColors && S.settings.catColors[c]) return S.settings.catColors[c];
@@ -540,7 +541,7 @@ export function cashflow(S, k, start, memo = {}) {
     const e = it.e;
     if (it.virtual) { reserved += it.plan; continue; }
     if (e.freq === 'every_n_months') {
-      if (it.plan > 0) onPcs(it, it.plan, (lang === 'es' ? 'Al fondo: ' : 'To fund: ') + e.name);
+      if (it.plan > 0) onPcs(it, it.plan, L('To fund: {name}', 'Al fondo: {name}', { name: e.name }));
       continue;
     }
     const amt = it.act ?? (it.covered ? planned(S, e, k, memo) : it.plan);
@@ -549,12 +550,12 @@ export function cashflow(S, k, start, memo = {}) {
     if (nEntries(S, e, k, memo)) {
       for (const x of e.log || []) ev.push({ t: inM(pd(x.date)), name: e.name + (x.note ? ' · ' + x.note : ''), amt: -x.amt, kind: 'out' });
       const rest = r2(it.plan - (actv(S, e, k, memo) || 0));
-      if (rest > 0.004) onPcs(it, rest, e.name + (lang === 'es' ? ' (por gastar)' : ' (still to spend)'));
+      if (rest > 0.004) onPcs(it, rest, L('{name} (still to spend)', '{name} (por gastar)', { name: e.name }));
       continue;
     }
     if (d.length) {
       const per = r2(amt / d.length);
-      d.forEach((t) => ev.push({ t, name: e.name, amt: -per, kind: 'bill', paid: e.paid }));
+      d.forEach((t) => ev.push({ t, name: e.name, amt: -per, kind: 'bill', paid: isOccurrencePaid(e, ds(t)) }));
     } else if (it.covered) {
       ev.push({ t: first, name: e.name, amt: -amt, kind: 'bill', paid: e.paid });
     } else {

@@ -105,6 +105,30 @@ input[type="checkbox"], input[type="radio"] {
   justify-self: start;
 }
 .math-prev.err { color: var(--bad); background: var(--badsoft); }
+.math-ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  margin-top: 2px;
+}
+.math-ops button {
+  appearance: none;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  color: var(--ink);
+  font: 700 14px var(--bf);
+  min-width: 34px;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.math-ops button:hover { background: var(--soft); border-color: var(--acc); color: var(--acc); }
+.math-ops button.eq { background: var(--soft); border-color: color-mix(in srgb, var(--acc) 35%, transparent); color: var(--acc); }
+.lang-dd { min-width: 170px; }
+.lang-dd button[aria-checked="true"] { background: var(--soft); color: var(--acc); }
+.lang-dd .lcode { font-size: 12px; font-weight: 700; min-width: 24px; opacity: 0.75; }
 
 /* Banners */
 .banner { background: var(--warnsoft); border-bottom: 1px solid var(--rule); }
@@ -194,7 +218,8 @@ td input.cell.over { border-color: var(--bad); }
   font: 600 14px var(--bf);
   cursor: pointer;
 }
-.fchip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.fchip[aria-pressed="true"],
+.fchip[aria-selected="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 
 .tchips { display: flex; flex-wrap: wrap; gap: 6px; }
 .tchip {

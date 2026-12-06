@@ -1,21 +1,46 @@
-/* Core constants, palettes, font pairings, shapes, default categories, and hub definitions */
+/* Core constants, languages, currencies, palettes, font pairings, shapes, default categories, and hub definitions */
 
 export const STORAGE_KEY = 'monthly-budget-planner-v1';
 export const DAY = 86400000;
+
+export const LANGUAGES = {
+  en: { code: 'EN', name: 'English', desc: 'Dates, money and labels in English', loc: 'en-US', weekStart: 0 },
+  es: { code: 'ES', name: 'Español', desc: 'Fechas, dinero y textos en español', loc: 'es-ES', weekStart: 1 },
+  ru: { code: 'RU', name: 'Русский', desc: 'Даты, суммы и интерфейс на русском', loc: 'ru-RU', weekStart: 1 },
+  fr: { code: 'FR', name: 'Français', desc: 'Dates, montants et libellés en français', loc: 'fr-FR', weekStart: 1 },
+  pt: { code: 'PT', name: 'Português', desc: 'Datas, valores e textos em português', loc: 'pt-BR', weekStart: 0 },
+};
+
+export const CURRENCIES = [
+  { code: 'USD', sym: '$', en: 'US dollar', es: 'Dólar estadounidense' },
+  { code: 'EUR', sym: '€', en: 'Euro', es: 'Euro' },
+  { code: 'RUB', sym: '₽', en: 'Russian ruble', es: 'Rublo ruso' },
+  { code: 'GBP', sym: '£', en: 'British pound', es: 'Libra esterlina' },
+  { code: 'MXN', sym: 'MX$', en: 'Mexican peso', es: 'Peso mexicano' },
+  { code: 'CAD', sym: 'CA$', en: 'Canadian dollar', es: 'Dólar canadiense' },
+  { code: 'BRL', sym: 'R$', en: 'Brazilian real', es: 'Real brasileño' },
+  { code: 'CHF', sym: 'CHF', en: 'Swiss franc', es: 'Franco suizo' },
+  { code: 'PLN', sym: 'zł', en: 'Polish złoty', es: 'Esloti polaco' },
+  { code: 'UAH', sym: '₴', en: 'Ukrainian hryvnia', es: 'Grivna ucraniana' },
+  { code: 'COP', sym: 'COP', en: 'Colombian peso', es: 'Peso colombiano' },
+  { code: 'ARS', sym: 'ARS', en: 'Argentine peso', es: 'Peso argentino' },
+];
+
+export const CURRENCY_CODES = CURRENCIES.map((c) => c.code);
 
 export const DEF_CATS = ['Fixed', 'Variable', 'Debt', 'Savings', 'Subscriptions', 'Miscellaneous'];
 export const CAT_COL = ['#0b5d63', '#3b7fb0', '#c08a2b', '#6f8a3a', '#8c4f7f', '#7d8790', '#b5563c', '#4a5fa8', '#2f8f83', '#a0682f'];
 
 export const DCAT_DEF = [
-  { id: 'groceries', emoji: '🛒', color: '#257de0', en: 'Groceries', es: 'Supermercado' },
-  { id: 'eating', emoji: '🍔', color: '#f47230', en: 'Eating out', es: 'Comer fuera' },
-  { id: 'coffee', emoji: '☕', color: '#00b894', en: 'Coffee & snacks', es: 'Café y antojos' },
-  { id: 'transport', emoji: '🚌', color: '#f2a600', en: 'Transport', es: 'Transporte' },
-  { id: 'shopping', emoji: '🛍️', color: '#ee7fac', en: 'Shopping', es: 'Compras' },
-  { id: 'health', emoji: '💊', color: '#008a17', en: 'Health', es: 'Salud' },
-  { id: 'fun', emoji: '🎉', color: '#6a4ce2', en: 'Fun', es: 'Ocio' },
-  { id: 'home', emoji: '🏠', color: '#ec4647', en: 'Home', es: 'Hogar' },
-  { id: 'other', emoji: '✨', color: '#7d8790', en: 'Other', es: 'Otros' },
+  { id: 'groceries', emoji: '🛒', color: '#257de0', en: 'Groceries', es: 'Supermercado', ru: 'Продукты', fr: 'Courses', pt: 'Supermercado' },
+  { id: 'eating', emoji: '🍔', color: '#f47230', en: 'Eating out', es: 'Comer fuera', ru: 'Кафе и еда', fr: 'Restaurants', pt: 'Comer fora' },
+  { id: 'coffee', emoji: '☕', color: '#00b894', en: 'Coffee & snacks', es: 'Café y antojos', ru: 'Кофе и перекусы', fr: 'Café et encas', pt: 'Café e lanches' },
+  { id: 'transport', emoji: '🚌', color: '#f2a600', en: 'Transport', es: 'Transporte', ru: 'Транспорт', fr: 'Transport', pt: 'Transporte' },
+  { id: 'shopping', emoji: '🛍️', color: '#ee7fac', en: 'Shopping', es: 'Compras', ru: 'Покупки', fr: 'Achats', pt: 'Compras' },
+  { id: 'health', emoji: '💊', color: '#008a17', en: 'Health', es: 'Salud', ru: 'Здоровье', fr: 'Santé', pt: 'Saúde' },
+  { id: 'fun', emoji: '🎉', color: '#6a4ce2', en: 'Fun', es: 'Ocio', ru: 'Развлечения', fr: 'Loisirs', pt: 'Lazer' },
+  { id: 'home', emoji: '🏠', color: '#ec4647', en: 'Home', es: 'Hogar', ru: 'Дом', fr: 'Maison', pt: 'Casa' },
+  { id: 'other', emoji: '✨', color: '#7d8790', en: 'Other', es: 'Otros', ru: 'Другое', fr: 'Autres', pt: 'Outros' },
 ];
 
 export const PALETTES = {
@@ -76,6 +101,37 @@ export const CAT_ES = {
   Subscriptions: 'Suscripciones',
   Miscellaneous: 'Varios',
   Car: 'Auto',
+};
+
+export const CAT_NAMES = {
+  es: CAT_ES,
+  ru: {
+    Fixed: 'Постоянные',
+    Variable: 'Переменные',
+    Debt: 'Долги',
+    Savings: 'Сбережения',
+    Subscriptions: 'Подписки',
+    Miscellaneous: 'Разное',
+    Car: 'Авто',
+  },
+  fr: {
+    Fixed: 'Fixes',
+    Variable: 'Variables',
+    Debt: 'Dettes',
+    Savings: 'Épargne',
+    Subscriptions: 'Abonnements',
+    Miscellaneous: 'Divers',
+    Car: 'Voiture',
+  },
+  pt: {
+    Fixed: 'Fixos',
+    Variable: 'Variáveis',
+    Debt: 'Dívidas',
+    Savings: 'Poupança',
+    Subscriptions: 'Assinaturas',
+    Miscellaneous: 'Diversos',
+    Car: 'Carro',
+  },
 };
 
 export const HUB_KEYS = ['home', 'daily', 'plan', 'forecast', 'insights'];

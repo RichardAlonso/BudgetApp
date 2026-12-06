@@ -4,7 +4,16 @@ import { dcName, dcOf, getMonth } from './math.js';
 import { Store } from './storage.js';
 import { closeModal, openModal } from './ui/modal.js';
 
-export const RC = { db: null, cache: new Map(), mem: new Map(), max: 900000 };
+export const RC = { db: null, cache: new Map(), mem: new Map(), max: 900000, maxCache: 30 };
+
+function cacheSet(id, r) {
+  if (RC.cache.has(id)) RC.cache.delete(id);
+  RC.cache.set(id, r);
+  while (RC.cache.size > RC.maxCache) {
+    const oldest = RC.cache.keys().next().value;
+    RC.cache.delete(oldest);
+  }
+}
 
 const idbReq = (q) => new Promise((res, rej) => {
   q.onsuccess = () => res(q.result);
@@ -32,7 +41,7 @@ const rcStore = async (mode) => (await rcDB()).transaction('r', mode).objectStor
 export const rcOk = (r) => !!r && typeof r.data === 'string' && /^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(r.data);
 
 export async function rcPut(r) {
-  RC.cache.set(r.id, r);
+  cacheSet(r.id, r);
   try {
     await idbReq((await rcStore('readwrite')).put(r));
   } catch {
@@ -48,8 +57,21 @@ export async function rcAll() {
   }
 }
 
+export async function rcStats() {
+  const all = await rcAll();
+  let bytes = 0;
+  for (const r of all) {
+    if (r && typeof r.data === 'string') bytes += Math.round(r.data.length * 0.75);
+  }
+  return { count: all.length, bytes };
+}
+
 export async function rcGet(id) {
-  if (RC.cache.has(id)) return RC.cache.get(id);
+  if (RC.cache.has(id)) {
+    const hit = RC.cache.get(id);
+    cacheSet(id, hit);
+    return hit;
+  }
   let r = null;
   try {
     r = (await idbReq((await rcStore('readonly')).get(id))) || null;
@@ -57,7 +79,7 @@ export async function rcGet(id) {
     r = RC.mem.get(id) || null;
   }
   if (r && !rcOk(r)) r = null;
-  if (r) RC.cache.set(id, r);
+  if (r) cacheSet(id, r);
   return r;
 }
 
@@ -208,7 +230,7 @@ export function wireRcField(d, list) {
   const er = box.querySelector('.rcerr');
   const add = box.querySelector('.rcadd');
   const draw = () => {
-    th.innerHTML = list.map((id, i) => `<span class="rcwrap">${rcThumb(id, `data-rcp="${i}"`, L(`Show receipt ${i + 1}`, `Ver recibo ${i + 1}`))}<button type="button" class="rcx" data-rcx="${i}" aria-label="${L('Remove receipt', 'Quitar recibo')}">×</button></span>`).join('');
+    th.innerHTML = list.map((id, i) => `<span class="rcwrap">${rcThumb(id, `data-rcp="${i}"`, L('Show receipt {n}', 'Ver recibo {n}', { n: i + 1 }))}<button type="button" class="rcx" data-rcx="${i}" aria-label="${L('Remove receipt', 'Quitar recibo')}">×</button></span>`).join('');
     add.hidden = list.length >= 3;
     rcHydrate(th);
     th.querySelectorAll('[data-rcx]').forEach((b) => (b.onclick = () => { list.splice(+b.dataset.rcx, 1); pv.hidden = true; draw(); }));
@@ -296,7 +318,7 @@ export function rcViewer(o, i = 0, downloadFn) {
   const id = list[i];
   openModal(
     `<h2 id="dlgTitle">🧾 ${esc(w.title)}</h2>
-     <p class="mute rcsub">${esc(w.sub)}${list.length > 1 ? ` · ${L(`receipt ${i + 1} of ${list.length}`, `recibo ${i + 1} de ${list.length}`)}` : ''}</p>
+     <p class="mute rcsub">${esc(w.sub)}${list.length > 1 ? ` · ${L('receipt {i} of {n}', 'recibo {i} de {n}', { i: i + 1, n: list.length })}` : ''}</p>
      <div class="rcbig" id="rcbig"><p class="mute">${L('Loading…', 'Cargando…')}</p></div>
      <div class="actions">
        ${list.length > 1 ? `<button class="btn icon" id="rcprv" aria-label="${L('Previous receipt', 'Recibo anterior')}">‹</button><button class="btn icon" id="rcnxt" aria-label="${L('Next receipt', 'Siguiente recibo')}">›</button>` : ''}
@@ -346,7 +368,7 @@ export function rcViewer(o, i = 0, downloadFn) {
             a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
             setTimeout(() => URL.revokeObjectURL(u), 4000);
           }
-          Store.toast(L(`Saved ${name}`, `Guardado ${name}`));
+          Store.toast(L('Saved {name}', 'Guardado {name}', { name }));
         } catch {
           Store.toast(L('The download was cancelled or blocked.', 'La descarga se canceló o bloqueó.'));
         }
