@@ -167,7 +167,7 @@ export function vDaily() {
     })()
     : '';
 
-  return `<div class="secthead"><h2>${L('Daily spending', 'Gastos diarios')} · ${kLabel(cur)}</h2><div class="row"><button class="fchip" data-act="heat" aria-pressed="${heat}">${L('Heatmap', 'Mapa de calor')}</button><button class="btn primary" data-act="quick-add">${L('+ Add expense', '+ Añadir gasto')}</button></div></div>
+  return `<div class="secthead"><h2>${L('Daily spending', 'Gastos diarios')} · ${kLabel(cur)}</h2><div class="row"><button class="fchip" data-act="heat" aria-pressed="${heat}">${L('Heatmap', 'Mapa de calor')}</button><button class="btn small" data-act="import-csv">⬆ ${L('Import CSV', 'Importar CSV')}</button><button class="btn primary" data-act="quick-add">${L('+ Add expense', '+ Añadir gasto')}</button></div></div>
     <div class="figs dstats rise"><div class="fig"><b>${fm(D.total)}</b><span>${L('spent · {n} {word}', 'gastado · {n} {word}', { n: D.n, word: pluralWord(D.n, 'entry') })}</span></div>${budgetFig}${paceFig}<div class="fig"><b>${big ? fm(big[1].sum) : '—'}</b><span>${big ? L('Biggest day', 'Día de más gasto') + ' · ' + sDate(pd(big[0])) : L('Biggest day', 'Día de más gasto')}</span></div></div>
     ${D.loose > 0.004 ? `<p class="xnote">${L('{amt} this month isn’t counted toward any budget line, so it isn’t in your planned vs. spent numbers.', '{amt} de este mes no cuentan para ninguna partida, así que no aparecen en previsto vs. gastado.', { amt: fm(D.loose) })} <button class="link" data-act="settings-daily" style="color:var(--acc)">${L('Choose where daily expenses count', 'Elegir dónde cuentan los gastos diarios')}</button></p>` : ''}
     ${limitBox(cur)}

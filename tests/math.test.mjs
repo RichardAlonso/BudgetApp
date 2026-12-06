@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  blankMonth, cashflow, debtStart, evalAmountExpr, extraChecks, fund, fundStart,
+  blankMonth, cashflow, debtPlan, debtStart, evalAmountExpr, extraChecks, fund, fundStart,
   goalProgress, occ, payoff, planned, suggestCore, totals,
 } from '../js/math.js';
-import { detectDelimiter, fromCSV, normDate, toCSV } from '../js/csv.js';
+import { detectDelimiter, fromCSV, isPlannerCSV, normDate, parseBankCSV, toCSV } from '../js/csv.js';
 import { ds } from '../js/i18n.js';
 import { DEF_CATS, DCAT_DEF } from '../js/constants.js';
 
@@ -178,3 +178,55 @@ test('CSV round-trip + European semicolon & DD/MM/YYYY import + formula injectio
   assert.equal(parsedEu.months['2026-05'].daily[0].amt, 4.5);
   assert.equal(normDate('25/05/2026', true), '2026-05-25');
 });
+
+test('debtPlan(): Avalanche saves more interest than Snowball and cascades freed payments', () => {
+  const debts = [
+    { sid: 'd1', name: 'Small Low APR', balance: 800, apr: 5, minPay: 50 },
+    { sid: 'd2', name: 'Big High APR', balance: 4000, apr: 24, minPay: 120 },
+  ];
+  const base = debtPlan(debts, 'none', 0);
+  const av = debtPlan(debts, 'avalanche', 100);
+  const sn = debtPlan(debts, 'snowball', 100);
+
+  assert.equal(av.stalled, false);
+  assert.equal(sn.stalled, false);
+  assert.ok(av.interest < sn.interest, `Expected Avalanche (${av.interest}) < Snowball (${sn.interest})`);
+  assert.ok(av.months < base.months, 'Rollover + extra should beat minimums-only baseline');
+  assert.equal(sn.order[0].sid, 'd1', 'Snowball clears smallest balance first');
+});
+
+test('parseBankCSV(): auto-detects columns, categorizes merchants (incl. learned & RU), and flags duplicates', () => {
+  const S = baseState();
+  S.months['2026-05'] = blankMonth();
+  S.months['2026-05'].daily.push({ id: 'old1', date: '2026-05-10', amt: 15.5, cat: 'coffee', note: 'Blue Bottle' });
+
+  const bankCsv = [
+    'Date,Description,Amount',
+    '2026-05-10,BLUE BOTTLE ROASTERS,-15.50',
+    '2026-05-11,TRADER JOES #104,-62.40',
+    '2026-05-12,PAYROLL DEPOSIT,2500.00',
+    '2026-05-13,UBER TRIP,-18.00',
+  ].join('\n');
+
+  assert.equal(isPlannerCSV(bankCsv), false);
+  const parsed = parseBankCSV(bankCsv, { S });
+  assert.equal(parsed.items.length, 3, 'Skips positive income row when expenses are negative');
+  const dupRow = parsed.items.find((x) => x.date === '2026-05-10');
+  assert.equal(dupRow.dup, true);
+  assert.equal(dupRow.selected, false);
+  assert.equal(dupRow.cat, 'coffee', 'Learned merchant category from past daily note');
+  const grocRow = parsed.items.find((x) => x.date === '2026-05-11');
+  assert.equal(grocRow.cat, 'groceries');
+  const transRow = parsed.items.find((x) => x.date === '2026-05-13');
+  assert.equal(transRow.cat, 'transport');
+
+  // Russian semicolon + DD.MM.YYYY bank export
+  const ruBank = 'Дата;Описание;Сумма\n15.05.2026;Пятёрочка;-1 250,50\n16.05.2026;Аптека 36.6;-420,00';
+  const parsedRu = parseBankCSV(ruBank, { lang: 'ru', S });
+  assert.equal(parsedRu.items.length, 2);
+  assert.equal(parsedRu.items[1].date, '2026-05-15');
+  assert.equal(parsedRu.items[1].amt, 1250.5);
+  assert.equal(parsedRu.items[1].cat, 'groceries');
+  assert.equal(parsedRu.items[0].cat, 'health');
+});
+

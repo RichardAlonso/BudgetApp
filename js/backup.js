@@ -1,11 +1,11 @@
-/* Backup JSON export/import, last-backup timestamp tracking, CSV import/export modals, printable summary */
+/* Backup JSON export/import, last-backup timestamp tracking, CSV & bank statement import/export modals, printable summary */
 import { DEF_CATS } from './constants.js';
-import { fromCSV, toCSV } from './csv.js';
+import { fromCSV, isPlannerCSV, parseBankCSV, toCSV } from './csv.js';
 import {
-  addM, dfmt, esc, fm, getLang, getTodayStr, kLabel, kp, L, lDate, mName, moN, r2, rcN, sDate, setLocale, tc,
+  addM, dfmt, esc, fm, getLang, getTodayStr, kLabel, kp, L, lDate, mName, moN, pd, r2, rcN, sDate, setLocale, tc, uid,
 } from './i18n.js';
 import {
-  dailyMap, dcName, dcOf, debtStart, getMonth, hasAny, monthlyAvg, payoff, pcName, planned, totals,
+  dailyMap, dcName, dcOf, debtStart, ensureMonth, getMonth, hasAny, monthlyAvg, payoff, pcName, planned, totals,
 } from './math.js';
 import { putReceipts, rcGet, rcIdsIn } from './receipts.js';
 import { normalizeState, Store } from './storage.js';
@@ -159,7 +159,7 @@ export function exportModal() {
 export function importModal() {
   openModal(
     `<h2 id="dlgTitle">${L('Import a CSV', 'Importar un CSV')}</h2>
-     <p class="mute" style="margin:0 0 12px">${L('Use a file exported from this planner (comma or semicolon separated, US or European dates). Nothing changes until you choose how to bring it in.', 'Usa un archivo exportado desde este planificador (separado por comas o punto y coma, fechas de EE. UU. o Europa). No cambia nada hasta que elijas cómo importarlo.')}</p>
+     <p class="mute" style="margin:0 0 12px">${L('Supports both planner backups and bank / credit card statements (comma or semicolon separated, US or European dates). Nothing changes until you confirm.', 'Acepta tanto copias de este planificador como extractos bancarios o de tarjeta (coma o punto y coma, fechas de EE. UU. o Europa). No cambia nada hasta que confirmes.')}</p>
      <label style="display:grid;gap:6px;font-weight:600;font-size:14px">${L('Choose file', 'Elegir archivo')}<input type="file" id="ifile" accept=".csv,text/csv"></label>
      <details><summary>${L('Or paste CSV text', 'O pega el texto CSV')}</summary><textarea id="itxt" aria-label="CSV"></textarea></details>
      <p id="ierr" class="bad" hidden></p>
@@ -173,12 +173,106 @@ export function importModal() {
           try { text = await file.text(); } catch { return err(L('Couldn’t read that file.', 'No se pudo leer ese archivo.')); }
         }
         if (!text.trim()) return err(L('Choose a file or paste CSV text first.', 'Primero elige un archivo o pega el texto CSV.'));
-        let data;
-        try { data = fromCSV(text, { lang: getLang() }); } catch (e) { return err(e.message); }
-        importChoice(data);
+        if (isPlannerCSV(text)) {
+          let data;
+          try { data = fromCSV(text, { lang: getLang() }); } catch (e) { return err(e.message); }
+          importChoice(data);
+        } else {
+          const parsed = parseBankCSV(text, { lang: getLang(), S: Store.S });
+          if (!parsed.headers.length) return err(L('That file is empty.', 'Ese archivo está vacío.'));
+          bankImportModal(text, parsed);
+        }
       };
     }
   );
+}
+
+function bankImportModal(rawText, initialParsed) {
+  const S = Store.S;
+  const lang = getLang();
+  let state = initialParsed;
+  let mapping = { ...state.mapping };
+
+  const colOpts = (sel) => state.headers.map((h, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(h || `Column ${i + 1}`)}</option>`).join('');
+  const catOpts = (sel) => S.settings.dcats.map((dc) => `<option value="${esc(dc.id)}"${dc.id === sel ? ' selected' : ''}>${esc(dc.emoji)} ${esc(dcName(dc, lang))}</option>`).join('');
+
+  const draw = (d) => {
+    const items = state.items;
+    const selCount = items.filter((x) => x.selected).length;
+    const dupCount = items.filter((x) => x.dup).length;
+    const selSum = r2(items.filter((x) => x.selected).reduce((s, x) => s + x.amt, 0));
+
+    const rowsHtml = items.length
+      ? items.slice(0, 120).map((it, idx) => `
+        <tr class="${it.dup ? 'bdup' : ''}">
+          <td><input type="checkbox" data-bsel="${idx}"${it.selected ? ' checked' : ''} aria-label="${esc(it.note || it.date)}"></td>
+          <td class="mute" style="white-space:nowrap">${esc(sDate(pd(it.date)))}</td>
+          <td><b>${esc(it.note || '—')}</b>${it.dup ? ` <span class="badge warn">${L('possible duplicate', 'posible duplicado')}</span>` : ''}</td>
+          <td><select data-bcat="${idx}" aria-label="${L('Category', 'Categoría')}">${catOpts(it.cat)}</select></td>
+          <td class="num">${fm(it.amt)}</td>
+        </tr>`).join('')
+      : `<tr><td colspan="5" class="mute">${L('No expenses found with these columns. Try toggling the sign option or choosing another column.', 'No se encontraron gastos con estas columnas. Prueba cambiar el signo o elegir otra columna.')}</td></tr>`;
+
+    d.innerHTML = `<h2 id="dlgTitle">🏦 ${L('Import bank statement', 'Importar extracto bancario')}</h2>
+      <p class="mute" style="margin:0 0 10px">${L('Check the mapped columns and categories below. Matched expenses are added to Daily spending.', 'Revisa las columnas y categorías abajo. Los gastos seleccionados se añadirán a Gastos diarios.')}</p>
+      <div class="bank-map">
+        <label>${L('Date column', 'Columna fecha')}<select id="bmDate">${colOpts(mapping.dateCol)}</select></label>
+        <label>${L('Description column', 'Columna descripción')}<select id="bmDesc">${colOpts(mapping.descCol)}</select></label>
+        <label>${L('Amount column', 'Columna monto')}<select id="bmAmt">${colOpts(mapping.amtCol)}</select></label>
+      </div>
+      <label class="check" style="margin:8px 0 12px;font-weight:500"><input type="checkbox" id="bmNeg"${mapping.expensesNegative ? ' checked' : ''}> ${L('Expenses are negative numbers (e.g. -24.50)', 'Los gastos son números negativos (p. ej. -24.50)')}</label>
+      <p class="mute" style="margin:0 0 8px;font-size:13.5px">${L('{n} selected · {amt}', '{n} seleccionados · {amt}', { n: selCount, amt: fm(selSum) })}${dupCount ? ` · ${L('{n} skipped as duplicates', '{n} omitidos por duplicado', { n: dupCount })}` : ''}</p>
+      <div class="bank-prev scroll">
+        <table>
+          <thead><tr><th></th><th>${L('Date', 'Fecha')}</th><th>${L('Description', 'Descripción')}</th><th>${L('Category', 'Categoría')}</th><th class="num">${L('Amount', 'Monto')}</th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      ${items.length > 120 ? `<p class="mute" style="font-size:12.5px;margin:6px 0 0">${L('Showing first 120 rows; all selected rows will be imported.', 'Mostrando las primeras 120 filas; se importarán todas las seleccionadas.')}</p>` : ''}
+      <div class="actions" style="margin-top:14px">
+        <span class="sp"></span>
+        <button type="button" class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button>
+        <button type="button" class="btn primary" id="bmGo"${selCount ? '' : ' disabled'}>${L('Import {n} expenses', 'Importar {n} gastos', { n: selCount })}</button>
+      </div>`;
+
+    d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = closeModal));
+    const reparse = () => {
+      mapping = {
+        dateCol: +d.querySelector('#bmDate').value,
+        descCol: +d.querySelector('#bmDesc').value,
+        amtCol: +d.querySelector('#bmAmt').value,
+        expensesNegative: d.querySelector('#bmNeg').checked,
+      };
+      state = parseBankCSV(rawText, { ...mapping, lang, S });
+      draw(d);
+    };
+    ['#bmDate', '#bmDesc', '#bmAmt', '#bmNeg'].forEach((s) => (d.querySelector(s).onchange = reparse));
+    d.querySelectorAll('[data-bsel]').forEach((cb) => (cb.onchange = () => {
+      state.items[+cb.dataset.bsel].selected = cb.checked;
+      draw(d);
+    }));
+    d.querySelectorAll('[data-bcat]').forEach((sel) => (sel.onchange = () => {
+      state.items[+sel.dataset.bcat].cat = sel.value;
+    }));
+    d.querySelector('#bmGo').onclick = () => {
+      const chosen = state.items.filter((x) => x.selected);
+      if (!chosen.length) return;
+      Store.checkpoint();
+      let latestMonth = Store.cur;
+      for (const x of chosen) {
+        const k = x.date.slice(0, 7);
+        if (k > latestMonth) latestMonth = k;
+        ensureMonth(Store.S, k).daily.push({ id: uid(), date: x.date, amt: r2(x.amt), cat: x.cat, note: x.note });
+      }
+      Store.S.example = false;
+      Store.cur = latestMonth;
+      closeModal();
+      Store.commit();
+      Store.toast(L('Imported {n} daily expenses.', 'Se importaron {n} gastos diarios.', { n: chosen.length }), true);
+    };
+  };
+
+  openModal('', (d) => draw(d), true);
 }
 
 function importChoice(data) {

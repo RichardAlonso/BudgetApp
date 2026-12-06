@@ -1,7 +1,7 @@
 /* Offline support for Monthly Budget Planner v2 (zero-build ES modules).
    HTML & JS/CSS use network-first so GitHub Pages updates appear quickly, falling back to cache offline.
    Icons and Google Fonts use cache-first with background revalidation. Bump V whenever CORE changes. */
-const V = 'budget-v2.1';
+const V = 'budget-v2.2';
 const CORE = [
   './',
   './index.html',
@@ -40,7 +40,7 @@ const CORE = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(V).then((c) => c.addAll(CORE)));
+  e.waitUntil(caches.open(V).then((c) => c.addAll(CORE.map((u) => new Request(u, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', (e) => {
@@ -62,7 +62,7 @@ self.addEventListener('fetch', (e) => {
 
   if (r.mode === 'navigate' || (u.origin === location.origin && /\.(html|js|css)$/.test(u.pathname))) {
     e.respondWith(
-      fetch(r)
+      fetch(r, { cache: 'no-cache' })
         .then((res) => {
           if (res.ok) {
             const c = res.clone();
