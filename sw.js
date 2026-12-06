@@ -1,7 +1,7 @@
 /* Offline support for Monthly Budget Planner v3.0 (zero-build ES modules + Web Share Target).
    HTML & JS/CSS use network-first so GitHub Pages updates appear quickly, falling back to cache offline.
    Icons and Google Fonts use cache-first with background revalidation. Bump V whenever CORE changes. */
-const V = 'budget-v3.1';
+const V = 'budget-v3.2';
 const SHARE_CACHE = 'budget-share-inbox';
 const CORE = [
   './',
