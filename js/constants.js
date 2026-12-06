@@ -2,6 +2,12 @@
 
 export const STORAGE_KEY = 'monthly-budget-planner-v1';
 export const DAY = 86400000;
+export const APP_VERSION = '3.1';
+
+/* Paste your deployed Google Apps Script Web App URL here to save user feedback straight into your Google Sheet
+   (see scripts/google-sheet-feedback.gs for 60-second setup). Leave empty to fall back to local queue / GitHub Issues. */
+export const FEEDBACK_ENDPOINT = '';
+export const FEEDBACK_ISSUES_URL = 'https://github.com/RichardAlonso/BudgetApp/issues/new';
 
 export const LANGUAGES = {
   en: { code: 'EN', name: 'English', desc: 'Dates, money and labels in English', loc: 'en-US', weekStart: 0 },

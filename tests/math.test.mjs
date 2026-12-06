@@ -8,6 +8,7 @@ import {
 } from '../js/math.js';
 import { detectDelimiter, fromCSV, isPlannerCSV, normDate, parseBankCSV, toCSV } from '../js/csv.js';
 import { buildBillsICS } from '../js/ics.js';
+import { buildFeedbackPayload, flushFeedbackQueue, submitFeedback } from '../js/feedback.js';
 import { mergeStates } from '../js/merge.js';
 import { parseVoiceExpense } from '../js/voice.js';
 import { ds, fmCompact, setLocale } from '../js/i18n.js';
@@ -394,5 +395,44 @@ test('fmCompact(): formats high-denomination amounts compactly for mobile', () =
   assert.ok(fmCompact(125000).length <= 12);
   setLocale({ lang: 'en', currency: 'USD' });
 });
+
+test('feedback module: builds clean payloads, posts to endpoint, and queues/flushes offline submissions', async () => {
+  const p = buildFeedbackPayload({ type: 'bug', rating: 5, message: '  Love Safe to Spend!  ', contact: 'user@example.com', lang: 'en' });
+  assert.equal(p.type, 'bug');
+  assert.equal(p.rating, 5);
+  assert.equal(p.message, 'Love Safe to Spend!');
+
+  // Unconfigured endpoint returns reason: 'unconfigured'
+  const unconf = await submitFeedback({ message: 'Hello' }, { endpoint: '' });
+  assert.equal(unconf.ok, false);
+  assert.equal(unconf.reason, 'unconfigured');
+
+  // Offline/failed network queues locally, then flushes when network returns
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, v),
+    removeItem: (k) => mem.delete(k),
+  };
+  const failFetch = async () => { throw new Error('offline'); };
+  const queued = await submitFeedback(
+    { type: 'idea', rating: 4, message: 'Add dark OLED mode' },
+    { endpoint: 'https://script.google.com/macros/s/test/exec', fetchImpl: failFetch, storage: mockStorage }
+  );
+  assert.equal(queued.ok, true);
+  assert.equal(queued.queued, true);
+
+  const sentBodies = [];
+  const okFetch = async (url, opts) => { sentBodies.push({ url, body: JSON.parse(opts.body) }); return {}; };
+  const flushed = await flushFeedbackQueue({
+    endpoint: 'https://script.google.com/macros/s/test/exec',
+    fetchImpl: okFetch,
+    storage: mockStorage,
+  });
+  assert.equal(flushed, 1);
+  assert.equal(sentBodies[0].body.message, 'Add dark OLED mode');
+  assert.equal(mem.size, 0, 'Queue cleared after successful flush');
+});
+
 
 
