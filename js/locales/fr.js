@@ -973,4 +973,8 @@ export const FR = {
   "{n}-day logging streak": "Série de {n} jours",
   "Log today to keep your streak": "Notez aujourd’hui pour garder votre série",
   "Log today’s first expense": "Notez votre première dépense du jour",
+  "Using Safari on a Mac?": "Vous utilisez Safari sur Mac ?",
+  "Safari can erase website data after 7 days without a visit, and Private windows forget everything when closed. Use a normal window and save a backup file now and then.": "Safari peut effacer les données d’un site après 7 jours sans visite, et les fenêtres privées oublient tout à la fermeture. Utilisez une fenêtre normale et enregistrez une sauvegarde de temps en temps.",
+  "This browser isn’t letting the app save anything.": "Ce navigateur empêche l’app d’enregistrer quoi que ce soit.",
+  "Your choices will be forgotten when you close it. This usually means a Private Browsing window, or Safari set to block all cookies (Safari → Settings → Privacy). Open the app in a normal window to keep your setup.": "Vos choix seront oubliés à la fermeture. C’est souvent une fenêtre de navigation privée, ou Safari réglé pour bloquer tous les cookies (Safari → Réglages → Confidentialité). Ouvrez l’app dans une fenêtre normale pour conserver vos réglages.",
 };

@@ -1403,3 +1403,4 @@ td .rcchip { margin: 6px 0 0; }
 .ob-resume { margin: 0 0 12px; }
 .setname { display: grid; gap: 6px; }
 .setname .hint { font-size: 13px; color: var(--mute); }
+.ob-warn { margin: 0 0 12px; border-color: var(--bad); color: var(--ink); }

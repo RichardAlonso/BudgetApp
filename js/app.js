@@ -173,6 +173,7 @@ function needsBackupReminder() {
 const UA = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
 const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|Line\/|musical_ly|BytedanceWebview|TikTok|Snapchat|LinkedInApp/i.test(UA);
 const IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && typeof document !== 'undefined' && 'ontouchend' in document);
+const MAC_SAFARI = !IOS && /Macintosh/.test(UA) && /Safari\//.test(UA) && !/Chrome|Chromium|Edg|OPR|Firefox/.test(UA);
 const STANDALONE = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true);
 let inAppDismissed = false;
 
@@ -183,6 +184,9 @@ function storageRiskBanner() {
   }
   if (IOS && !STANDALONE && st.onboarded && !st.installHintDismissed && location.protocol === 'https:') {
     return `<div class="banner info" role="status"><div class="wrap"><p><b>📲 ${L('Keep your budget safe on iPhone:', 'Protege tu presupuesto en iPhone:')}</b> ${L('Safari can erase website data after 7 days without a visit. Tap Share ⬆ → Add to Home Screen to keep it saved.', 'Safari puede borrar los datos de un sitio tras 7 días sin visitarlo. Toca Compartir ⬆ → Añadir a pantalla de inicio para conservarlos.')}</p><button class="btn small" data-act="install-hint-dismiss">${L('Got it', 'Entendido')}</button></div></div>`;
+  }
+  if (MAC_SAFARI && !STANDALONE && st.onboarded && !st.installHintDismissed && location.protocol === 'https:') {
+    return `<div class="banner info" role="status"><div class="wrap"><p><b>💻 ${L('Using Safari on a Mac?', '¿Usas Safari en un Mac?')}</b> ${L('Safari can erase website data after 7 days without a visit, and Private windows forget everything when closed. Use a normal window and save a backup file now and then.', 'Safari puede borrar los datos de un sitio tras 7 días sin visitarlo, y las ventanas privadas lo olvidan todo al cerrarse. Usa una ventana normal y guarda una copia de vez en cuando.')}</p><button class="btn small" data-act="install-hint-dismiss">${L('Got it', 'Entendido')}</button><button class="btn small primary" data-act="save-backup">💾 ${L('Save backup', 'Guardar copia')}</button></div></div>`;
   }
   return '';
 }

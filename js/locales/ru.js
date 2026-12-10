@@ -975,4 +975,8 @@ export const RU = {
   "{n}-day logging streak": "Серия: {n} дн. подряд",
   "Log today to keep your streak": "Запишите сегодня, чтобы не прервать серию",
   "Log today’s first expense": "Запишите первую трату за сегодня",
+  "Using Safari on a Mac?": "Пользуетесь Safari на Mac?",
+  "Safari can erase website data after 7 days without a visit, and Private windows forget everything when closed. Use a normal window and save a backup file now and then.": "Safari может удалить данные сайта, если не заходить 7 дней, а частные окна всё забывают при закрытии. Используйте обычное окно и время от времени сохраняйте резервную копию.",
+  "This browser isn’t letting the app save anything.": "Этот браузер не даёт приложению ничего сохранить.",
+  "Your choices will be forgotten when you close it. This usually means a Private Browsing window, or Safari set to block all cookies (Safari → Settings → Privacy). Open the app in a normal window to keep your setup.": "Ваш выбор забудется после закрытия. Обычно это окно частного доступа или Safari с блокировкой всех cookie (Safari → Настройки → Конфиденциальность). Откройте приложение в обычном окне, чтобы сохранить настройки.",
 };
