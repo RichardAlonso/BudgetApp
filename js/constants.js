@@ -2,7 +2,7 @@
 
 export const STORAGE_KEY = 'monthly-budget-planner-v1';
 export const DAY = 86400000;
-export const APP_VERSION = '3.2';
+export const APP_VERSION = '3.3';
 
 /* Deployed Google Apps Script Web App URL for saving user feedback into Google Sheets (see scripts/google-sheet-feedback.gs) */
 export const FEEDBACK_ENDPOINT = 'https://script.google.com/macros/s/AKfycbz_q7c9L0V3HJ4TNzgJrpOZIeVdKJHlhAkyxKk62sy3Is-elOIsMDnb-eJylwAw1l4oqQ/exec';

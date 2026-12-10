@@ -1358,7 +1358,7 @@ export function settingsModal(initialTab) {
     ];
     let body = '';
     if (setTab === 'look') {
-      body = lookPickers(st);
+      body = `<div class="setgrp"><label class="setname"><span class="tlab">${L('Your name', 'Tu nombre')}</span><input id="sname" maxlength="40" autocomplete="given-name" value="${esc(st.name || '')}" placeholder="${L('Your first name', 'Tu nombre')}"><span class="hint">${L('Used for your greeting on Home. Only saved on this device.', 'Se usa para tu saludo en Inicio. Solo se guarda en este dispositivo.')}</span></label></div>` + lookPickers(st);
     } else if (setTab === 'daily') {
       const nolines = !getMonth(S, cur).expenses.length;
       const baseUrl = `${location.origin}${location.pathname}`;
@@ -1417,7 +1417,11 @@ export function settingsModal(initialTab) {
     d.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { setTab = b.dataset.st; draw(d); }));
     const q = (s) => d.querySelector(s);
 
-    if (setTab === 'look') wireLook(d, () => draw(d));
+    if (setTab === 'look') {
+      wireLook(d, () => draw(d));
+      const nm = q('#sname');
+      nm.onchange = () => { st.name = nm.value.trim().slice(0, 40); Store.commit(); };
+    }
     if (setTab === 'daily') {
       q('#dline').onchange = (e) => { Store.checkpoint(); st.dailyLine = e.target.value || null; Store.commit(); draw(d); };
       if (q('#mkline')) q('#mkline').onclick = () => { Store.checkpoint(); const e = newDailyLine(cur, 0); st.dailyLine = e.sid; Store.commit(); Store.toast(L('Added “Daily spending” to Plan → Expenses.', 'Se añadió “Gastos diarios” a Plan → Gastos.')); draw(d); };

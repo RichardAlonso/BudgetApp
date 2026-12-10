@@ -1388,3 +1388,19 @@ td .rcchip { margin: 6px 0 0; }
 
 
 
+
+/* ---------- v3.3: personal greeting, logging streak, name fields ---------- */
+.greet { margin: 0 0 14px; }
+.greet h2 { margin: 0; font: var(--hw) clamp(24px, 4vw, 32px) / 1.1 var(--hf); }
+.greet p { margin: 6px 0 0; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; }
+.greet .dotsep { padding: 0 6px; }
+.greet .streak { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; background: var(--soft); color: var(--ink); font-weight: 600; font-size: 13px; }
+.greet .link { color: var(--acc); font-weight: 600; }
+.ob-name { margin: 18px 0 4px; }
+.ob-name input { font-size: 18px; }
+.ob-restore { margin: 16px 0 0; font-size: 14px; }
+.ob-restore .link { color: var(--acc); font-weight: 600; }
+.ob-resume { margin: 0 0 12px; }
+.setname { display: grid; gap: 6px; }
+.setname .hint { font-size: 13px; color: var(--mute); }
+.ob-warn { margin: 0 0 12px; border-color: var(--bad); color: var(--ink); }
