@@ -1,9 +1,12 @@
-/* 5-step onboarding wizard with live theme preview, 5 languages, and 12 currencies */
+/* 5-step onboarding wizard with live theme preview, 5 languages, and 12 currencies.
+   Every choice is saved the moment it is made, and the current step is saved too, so a setup that is
+   interrupted (app switched, phone locked, tab closed) resumes where it stopped instead of starting over. */
 import { CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES } from '../constants.js';
 import { currencyLocale, esc, fm, getLang, kLabel, L, nf, r2, setLocale, uid, wdShort } from '../i18n.js';
 import { dcName, dcOf, ensureMonth, getMonth, hasAny } from '../math.js';
 import { newDailyLine, seed } from '../seed.js';
 import { Store } from '../storage.js';
+import { openBackup } from '../backup.js';
 import { applyLook, lookPickers } from './forms.js';
 
 let ob = null;
@@ -37,11 +40,13 @@ function drawOb() {
   let body = '';
 
   if (o.step === 0) {
-    body = `<p class="ob-hi">${L('Hello', 'Hola')} 👋</p>
+    body = `<p class="ob-hi">${st.name ? L('Hello, {name}', 'Hola, {name}', { name: esc(st.name) }) : L('Hello', 'Hola')} 👋</p>
       <h1>${L('Let’s set up your budget', 'Vamos a preparar tu presupuesto')}</h1>
       <p class="mute">${L('A few quick choices. You can change all of them later in Settings.', 'Unas pocas elecciones rápidas. Puedes cambiarlas todas después en Ajustes.')}</p>
+      <div class="ob-fields ob-name"><label>${L('What should we call you?', '¿Cómo quieres que te llamemos?')} <span class="hint">${L('optional · only saved on this device', 'opcional · solo se guarda en este dispositivo')}</span><input id="obname" maxlength="40" autocomplete="given-name" enterkeyhint="next" value="${esc(st.name)}" placeholder="${L('Your first name', 'Tu nombre')}"></label></div>
       <h2 class="ob-q">${L('Which language do you prefer?', '¿Qué idioma prefieres?')}</h2>
-      <div class="ob-opts grid3">${Object.entries(LANGUAGES).map(([k, info]) => `<button class="ob-opt" data-ob="lang" data-v="${k}" aria-pressed="${st.lang === k}"><span class="mono">${info.code}</span><b>${esc(info.name)}</b><span class="mute">${esc(info.desc)}</span></button>`).join('')}</div>`;
+      <div class="ob-opts grid3">${Object.entries(LANGUAGES).map(([k, info]) => `<button class="ob-opt" data-ob="lang" data-v="${k}" aria-pressed="${st.lang === k}"><span class="mono">${info.code}</span><b>${esc(info.name)}</b><span class="mute">${esc(info.desc)}</span></button>`).join('')}</div>
+      ${has ? '' : `<p class="ob-restore mute">${L('Already use Budget Planner on another device or in another browser?', '¿Ya usas el planificador en otro dispositivo o navegador?')} <button type="button" class="link" id="obrestore">${L('Open a backup file', 'Abrir una copia de seguridad')}</button></p>`}`;
   } else if (o.step === 1) {
     const fx = (c) => nf(currencyLocale(lang, c), c, {}).format(1234.5);
     body = `<h1>${L('Your currency', 'Tu moneda')}</h1>
@@ -62,6 +67,7 @@ function drawOb() {
   } else {
     body = `<h1>${L('You’re all set', '¡Todo listo!')}</h1>
       <ul class="ob-sum">
+        ${st.name ? `<li><span>${L('Name', 'Nombre')}</span><b>${esc(st.name)}</b></li>` : ''}
         <li><span>${L('Language', 'Idioma')}</span><b>${esc(LANGUAGES[st.lang]?.name || 'English')}</b></li>
         <li><span>${L('Currency', 'Moneda')}</span><b>${esc(st.currency)}</b></li>
         <li><span>${L('Theme', 'Tema')}</span><b>${L(PALETTES[st.palette][0], PALETTES[st.palette][1])} · ${L(FONTS[st.font][0], FONTS[st.font][1])}</b></li>
@@ -77,7 +83,7 @@ function drawOb() {
   w.innerHTML = `<div class="ob-wrap" role="dialog" aria-modal="true" aria-label="${L('Setup', 'Configuración')}">
     <div class="ob-card">
       <div class="ob-top"><div class="ob-prog" role="progressbar" aria-valuemin="1" aria-valuemax="${N}" aria-valuenow="${o.step + 1}"><i style="width:${((o.step + 1) / N) * 100}%"></i></div><span class="mute">${o.step + 1} / ${N}</span><button class="btn ghost small" id="obskip">${L('Skip', 'Omitir')}</button></div>
-      <div class="ob-body">${body}</div>
+      <div class="ob-body">${o.resumed && o.step === o.resumedAt ? `<p class="note ob-resume">${L('Welcome back! Your choices were saved, so we picked up where you left off.', '¡Hola de nuevo! Guardamos tus elecciones y seguimos donde lo dejaste.')}</p>` : ''}${body}</div>
       <div class="ob-nav">${o.step ? `<button class="btn" id="obback">${L('Back', 'Atrás')}</button>` : ''}<span class="sp"></span><button class="btn primary" id="obnext">${o.step === N - 1 ? L('Let’s go', '¡Vamos!') : L('Continue', 'Continuar')}</button></div>
     </div>
     <aside class="ob-side">${obPreview()}</aside>
@@ -107,14 +113,40 @@ function drawOb() {
     drawOb();
   }));
   w.querySelectorAll('[data-obf]').forEach((i) => (i.oninput = () => { o[i.dataset.obf] = i.value; }));
+  const nameEl = w.querySelector('#obname');
+  if (nameEl) {
+    nameEl.oninput = () => { st.name = nameEl.value.trim().slice(0, 40); Store.save(); };
+    nameEl.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); nameEl.blur(); } };
+  }
+  const restoreEl = w.querySelector('#obrestore');
+  if (restoreEl) restoreEl.onclick = () => { closeOb(); openBackup('replace'); };
   w.querySelector('#obskip').onclick = () => finishOb(true);
-  if (w.querySelector('#obback')) w.querySelector('#obback').onclick = () => { o.step--; drawOb(); };
+  if (w.querySelector('#obback')) w.querySelector('#obback').onclick = () => goStep(o.step - 1);
   w.querySelector('#obnext').onclick = () => {
-    if (o.step < N - 1) { o.step++; drawOb(); w.querySelector('.ob-card').scrollTop = 0; }
+    if (o.step < N - 1) goStep(o.step + 1);
     else finishOb(false);
   };
-  const first = w.querySelector('.ob-body [aria-pressed=true],.ob-body button,.ob-body input');
+  const first = w.querySelector(o.step === 0 && !st.name ? '#obname' : '.ob-body [aria-pressed=true],.ob-body button,.ob-body input');
   if (first && matchMedia('(hover:hover)').matches) first.focus({ preventScroll: true });
+}
+
+/* Saves the step reached so an interrupted setup resumes there next time */
+function goStep(n) {
+  const st = Store.S.settings;
+  ob.step = Math.max(0, Math.min(4, n));
+  if (!st.onboarded) st.obStep = ob.step;
+  Store.commit();
+  drawOb();
+  const card = document.querySelector('#ob .ob-card');
+  if (card) card.scrollTop = 0;
+}
+
+function closeOb() {
+  ob = null;
+  const el = document.getElementById('ob');
+  el.hidden = true;
+  el.innerHTML = '';
+  document.body.classList.remove('noscroll');
 }
 
 function finishOb(skip) {
@@ -124,6 +156,7 @@ function finishOb(skip) {
   const cur = Store.cur;
   const has = Object.values(S.months).some(hasAny);
   st.onboarded = true;
+  st.obStep = 0;
   st.goals = skip ? st.goals : [...o.goals];
   if (!has && (skip || o.start === 'example')) seed();
   else S.seeded = true;
@@ -153,18 +186,18 @@ function finishOb(skip) {
     }
     st.hub = o.goals.has('daily') ? 'daily' : 'home';
   }
-  ob = null;
-  const el = document.getElementById('ob');
-  el.hidden = true;
-  el.innerHTML = '';
-  document.body.classList.remove('noscroll');
+  closeOb();
   Store.commit();
-  Store.toast(L('Welcome! Tap + any time to log what you spend.', '¡Bienvenido! Toca + cuando quieras para anotar lo que gastas.'));
+  Store.toast(st.name
+    ? L('Welcome, {name}! Tap + any time to log what you spend.', '¡Bienvenido, {name}! Toca + cuando quieras para anotar lo que gastas.', { name: st.name })
+    : L('Welcome! Tap + any time to log what you spend.', '¡Bienvenido! Toca + cuando quieras para anotar lo que gastas.'));
 }
 
 export function onboarding() {
   const st = Store.S.settings;
-  ob = { step: 0, goals: new Set(st.goals.length ? st.goals : ['daily']), daily: '', gname: '', gamt: '', start: 'example' };
+  // Resume an unfinished setup at the step the person reached; "Run setup again" always starts at the top
+  const resumeAt = st.onboarded ? 0 : st.obStep || 0;
+  ob = { step: resumeAt, resumed: resumeAt > 0, resumedAt: resumeAt, goals: new Set(st.goals.length ? st.goals : ['daily']), daily: '', gname: '', gamt: '', start: 'example' };
   document.getElementById('ob').hidden = false;
   document.body.classList.add('noscroll');
   drawOb();

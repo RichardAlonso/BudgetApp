@@ -1026,3 +1026,16 @@ export function snapshotNetWorth(S, k = getCurrentMonthKey()) {
   };
 }
 
+
+/* Daily logging streak: consecutive days (ending today, or yesterday if nothing is logged yet today)
+   with at least one Daily entry. Returns { days, today } where today says whether today is already logged. */
+export function loggingStreak(S, now = getToday()) {
+  const logged = new Set();
+  for (const m of Object.values(S.months || {})) for (const x of m.daily || []) if (x && x.date) logged.add(x.date);
+  const t0 = getTodayUTC(now);
+  const today = logged.has(ds(t0));
+  let t = today ? t0 : t0 - DAY;
+  let days = 0;
+  while (logged.has(ds(t))) { days++; t -= DAY; }
+  return { days, today };
+}

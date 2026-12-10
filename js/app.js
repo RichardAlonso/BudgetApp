@@ -169,6 +169,24 @@ function needsBackupReminder() {
   return totalItems >= 8;
 }
 
+/* Browsers that are known to forget saved data, which makes people redo setup every visit */
+const UA = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|Line\/|musical_ly|BytedanceWebview|TikTok|Snapchat|LinkedInApp/i.test(UA);
+const IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && typeof document !== 'undefined' && 'ontouchend' in document);
+const STANDALONE = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true);
+let inAppDismissed = false;
+
+function storageRiskBanner() {
+  const st = Store.S.settings;
+  if (IN_APP && !inAppDismissed) {
+    return `<div class="banner danger" role="alert"><div class="wrap"><p><b>⚠ ${L('This app’s built-in browser may forget your budget and settings.', 'El navegador integrado de esta app puede olvidar tu presupuesto y ajustes.')}</b> ${L('Open this page in Safari or Chrome (menu ⋯ → Open in browser) so everything stays saved.', 'Abre esta página en Safari o Chrome (menú ⋯ → Abrir en el navegador) para que todo se guarde.')}</p><button class="btn small" data-act="inapp-dismiss">${L('Got it', 'Entendido')}</button></div></div>`;
+  }
+  if (IOS && !STANDALONE && st.onboarded && !st.installHintDismissed && location.protocol === 'https:') {
+    return `<div class="banner info" role="status"><div class="wrap"><p><b>📲 ${L('Keep your budget safe on iPhone:', 'Protege tu presupuesto en iPhone:')}</b> ${L('Safari can erase website data after 7 days without a visit. Tap Share ⬆ → Add to Home Screen to keep it saved.', 'Safari puede borrar los datos de un sitio tras 7 días sin visitarlo. Toca Compartir ⬆ → Añadir a pantalla de inicio para conservarlos.')}</p><button class="btn small" data-act="install-hint-dismiss">${L('Got it', 'Entendido')}</button></div></div>`;
+  }
+  return '';
+}
+
 function renderBanners() {
   const parts = [];
   if (Store.storageError === 'quota') {
@@ -176,6 +194,8 @@ function renderBanners() {
   } else if (Store.storageError === 'nosave') {
     parts.push(`<div class="banner danger" role="alert"><div class="wrap"><p><b>${L('Saving is blocked by this browser.', 'Este navegador bloquea el guardado.')}</b> ${L('Save a backup file before closing this tab.', 'Guarda una copia antes de cerrar esta pestaña.')}</p><button class="btn small primary" data-act="save-backup">💾 ${L('Save backup', 'Guardar copia')}</button></div></div>`);
   }
+  const risk = storageRiskBanner();
+  if (risk) parts.push(risk);
   if (Store.swUpdateReady) {
     parts.push(`<div class="banner info" role="status"><div class="wrap"><p><b>${L('A new version of Budget Planner is ready.', 'Hay una nueva versión disponible.')}</b> ${L('Reload to use the latest improvements.', 'Recarga para usar las últimas mejoras.')}</p><button class="btn small primary" data-act="sw-reload">${L('Reload now', 'Recargar ahora')}</button></div></div>`);
   }
@@ -477,6 +497,14 @@ document.addEventListener('click', (ev) => {
       }
       break;
     }
+    case 'inapp-dismiss':
+      inAppDismissed = true;
+      renderBanners();
+      break;
+    case 'install-hint-dismiss':
+      Store.S.settings.installHintDismissed = true;
+      Store.commit();
+      break;
     case 'backup-snooze':
       Store.S.settings.backupSnoozeUntil = Date.now() + 14 * DAY;
       Store.commit();

@@ -4,7 +4,7 @@ import {
   PALETTES, PLAN_SUBS, SHAPES, STORAGE_KEY,
 } from './constants.js';
 import { getCurrentMonthKey, L, setLocale } from './i18n.js';
-import { keepMonth } from './math.js';
+import { hasAny, keepMonth } from './math.js';
 
 const stripT = (o) => JSON.stringify(o, (k, v) => (k === '_t' ? undefined : v));
 
@@ -36,7 +36,9 @@ export function normalizeState(d) {
     font: 'classic',
     shape: 'soft',
     goals: [],
+    name: '',
     onboarded: false,
+    obStep: 0,
     dailyLine: null,
     catColors: {},
     calHeat: true,
@@ -77,6 +79,8 @@ export function normalizeState(d) {
   if (!FONTS[st.font]) st.font = 'classic';
   if (!SHAPES[st.shape]) st.shape = 'soft';
   if (!Array.isArray(st.goals)) st.goals = [];
+  st.name = typeof st.name === 'string' ? st.name.trim().slice(0, 40) : '';
+  st.obStep = Number.isInteger(st.obStep) && st.obStep > 0 && st.obStep < 5 ? st.obStep : 0;
   if (!Array.isArray(st.favs)) st.favs = [];
   if (!st.catColors || typeof st.catColors !== 'object') st.catColors = {};
   if (!st.catBuckets || typeof st.catBuckets !== 'object') st.catBuckets = {};
@@ -97,6 +101,12 @@ export function normalizeState(d) {
       if (e.paidDates && !Array.isArray(e.paidDates)) delete e.paidDates;
       for (const c of [e.cat, ...e.tags]) if (c && !st.categories.includes(c)) st.categories.push(c);
     }
+  }
+  // Someone who already has their own budget (older versions, or a setup that was interrupted
+  // after they started adding data) must never be pushed back through the setup wizard.
+  if (!st.onboarded && !d.example && Object.values(d.months).some(hasAny)) {
+    st.onboarded = true;
+    st.obStep = 0;
   }
   return d;
 }

@@ -6,7 +6,7 @@ import {
 } from '../i18n.js';
 import {
   catColor, dailyStatus, daysSinceLastDaily, dcName, dcOf, debtStart, extraChecks, goalProgress, hasData,
-  isOccurrencePaid, limitAlerts, netWorthSummary, pcName, planned, safeToSpend, totals,
+  isOccurrencePaid, limitAlerts, loggingStreak, netWorthSummary, pcName, planned, safeToSpend, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { limitMsg } from '../ui/forms.js';
@@ -113,9 +113,41 @@ function safeToSpendCard() {
   </section>`;
 }
 
-function dueSoon(T) {
+/* Personal greeting: "Good morning, Ana 👋" plus a one-line read of the day (bills due, logging streak) */
+export function greetingCard(T) {
+  const S = Store.S;
+  const name = (S.settings.name || '').trim();
   const now = getToday();
-  if (Store.cur !== getCurrentMonthKey(now)) return '';
+  const h = now.getHours();
+  const hello = h < 5 || h >= 18
+    ? (name ? L('Good evening, {name}', 'Buenas noches, {name}', { name: esc(name) }) : L('Good evening', 'Buenas noches'))
+    : h < 12
+      ? (name ? L('Good morning, {name}', 'Buenos días, {name}', { name: esc(name) }) : L('Good morning', 'Buenos días'))
+      : (name ? L('Good afternoon, {name}', 'Buenas tardes, {name}', { name: esc(name) }) : L('Good afternoon', 'Buenas tardes'));
+  const bits = [];
+  if (T && Store.cur === getCurrentMonthKey(now)) {
+    const n = dueSoonList(T).length;
+    bits.push(n
+      ? (n === 1 ? L('1 bill due this week', '1 pago esta semana') : L('{n} bills due this week', '{n} pagos esta semana', { n }))
+      : L('No bills due this week', 'Sin pagos esta semana'));
+  }
+  const sk = loggingStreak(S, now);
+  const streak = sk.days >= 2
+    ? `<span class="streak" title="${L('Days in a row with spending logged', 'Días seguidos registrando gastos')}">🔥 ${L('{n}-day logging streak', 'Racha de {n} días', { n: sk.days })}</span>`
+    : '';
+  const nudge = !sk.today && !S.example
+    ? `<button class="link" data-act="quick-add">${sk.days >= 1 ? L('Log today to keep your streak', 'Registra hoy para mantener tu racha') : L('Log today’s first expense', 'Registra tu primer gasto de hoy')} →</button>`
+    : '';
+  if (!name && !streak && !nudge && !bits.length) return '';
+  return `<section class="greet rise">
+    <h2>${hello} <span aria-hidden="true">👋</span></h2>
+    <p class="mute">${[...bits.map(esc), streak, nudge].filter(Boolean).join('<span class="dotsep" aria-hidden="true"> · </span>')}</p>
+  </section>`;
+}
+
+function dueSoonList(T) {
+  const now = getToday();
+  if (Store.cur !== getCurrentMonthKey(now)) return [];
   const t0 = getTodayUTC(now);
   const t7 = t0 + 7 * DAY;
   const list = [];
@@ -133,6 +165,14 @@ function dueSoon(T) {
     }
   }
   list.sort((a, b) => a.d - b.d);
+  return list;
+}
+
+function dueSoon(T) {
+  const now = getToday();
+  if (Store.cur !== getCurrentMonthKey(now)) return '';
+  const t7 = getTodayUTC(now) + 7 * DAY;
+  const list = dueSoonList(T);
   return `<section class="soon"><div class="secthead"><h2>${L('Coming up this week', 'Esta semana')}</h2><span class="mute">${L('unpaid bills due by', 'pagos pendientes hasta el')} ${sDate(t7)}</span></div>${list.length
     ? `<ul class="dated">${list.map((x) => `<li><span class="${x.over ? 'bad' : 'mute'}">${x.over ? L('Overdue', 'Vencido') : sDate(x.d)}</span><span>${esc(x.e.name)}${x.over ? ` <span class="mute">· ${L('was due', 'vencía el')} ${sDate(x.d)}</span>` : ''}</span><span class="num">${fm(x.per)} <button class="btn small" data-act="mark-paid" data-id="${esc(x.e.sid)}"${x.multi ? ` data-date="${x.dStr}"` : ''} style="margin-left:8px">${L('Mark paid', 'Marcar pagado')}</button></span></li>`).join('')}</ul>`
     : `<p class="mute" style="margin:0">${L('Nothing unpaid is due in the next 7 days.', 'No hay pagos pendientes en los próximos 7 días.')}</p>`}</section>`;
@@ -232,7 +272,7 @@ export function vHome() {
   const cur = Store.cur;
   const T = totals(S, cur, Store.memo);
   const m = T.m;
-  if (!hasData(m)) return emptyCard() + (m.daily && m.daily.length ? dailyCard() : '');
+  if (!hasData(m)) return greetingCard(null) + emptyCard() + (m.daily && m.daily.length ? dailyCard() : '');
 
   const L_ = T.left;
   const say = Math.abs(L_) < 0.005
@@ -281,7 +321,7 @@ export function vHome() {
     || `<li class="mute" style="display:block">${L('No bills have due dates this month.', 'Ningún pago tiene fecha este mes.')}</li>`;
   const npc = T.pcs.filter((p) => !p.carry).length;
 
-  return `${catchUpCard()}
+  return `${greetingCard(T)}${catchUpCard()}
     ${safeToSpendCard()}
     <section class="hero rise">
       <div><p class="kicker">${L_ < -0.005 ? L('Over plan', 'Por encima del plan') : L('Left to assign', 'Por asignar')} · ${kLabel(cur)}</p><div class="big${L_ < -0.005 ? ' neg' : ''}">${fm(Math.abs(L_))}</div><p class="say">${Math.abs(L_) < 0.005 ? say : `<b class="mv">${fm(Math.abs(L_))}</b> ${say}`}</p></div>
