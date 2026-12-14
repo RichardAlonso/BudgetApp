@@ -13,7 +13,7 @@ import {
 import { rcGC, rcHydrate, rcSave, rcViewer } from './receipts.js';
 import { seed } from './seed.js';
 import { Store } from './storage.js';
-import { disconnectCharts, drawCF, wireMoneyBar, wireReportsChart } from './ui/charts.js';
+import { disconnectCharts, drawCF, drawSankey, wireMoneyBar, wireReportsChart } from './ui/charts.js';
 import {
   accountModal, applyLook, assignModal, carryOver, catchUpModal, dailyModal, delDaily, expenseModal, incomeModal,
   linkText, logModal, makeFav, parseAmountField, registerSettingsHooks, settingsModal, useFav, wrapUpModal,
@@ -91,16 +91,17 @@ function showToast(msg, canUndoOrAction) {
 }
 Store.onToast(showToast);
 
-/* Stacked mobile table data-label observer */
-new MutationObserver(() => {
-  for (const c of document.querySelectorAll('.stack td:not([data-l])')) {
+/* Stacked mobile table data-label helper (called directly after render instead of observing the entire document) */
+function labelStackedTables(root) {
+  if (!root) return;
+  for (const c of root.querySelectorAll('.stack td:not([data-l])')) {
     let i = 0;
     let p = c;
     while ((p = p.previousElementSibling)) i += p.colSpan;
     const th = c.closest('table')?.rows[0]?.cells[i];
     c.dataset.l = th ? th.textContent : '';
   }
-}).observe(document, { childList: true, subtree: true });
+}
 
 /* Dropdown menu helpers (viewport-clamped so menus never clip off mobile edges) */
 function ensureLangMenu() {
@@ -343,7 +344,8 @@ function render(reason = 'render') {
   if (hub === 'home') wireMoneyBar(main);
   if (hub === 'daily') wireDaily();
   if (hub === 'forecast' && Store.S.settings.forecastSub === 'cashflow') drawCF();
-  if (hub === 'insights') wireReportsChart(main);
+  if (hub === 'insights') { wireReportsChart(main); drawSankey(main); }
+  labelStackedTables(main);
 
   if (fk) {
     const el = document.querySelector(`[data-${fk}="${CSS.escape(fv)}"]`);
@@ -432,6 +434,7 @@ document.addEventListener('click', (ev) => {
   const qc = ev.target.closest('[data-qcat]');
   if (qc) {
     DailyUI.qaCat = qc.dataset.qcat;
+    DailyUI.qaManualCat = true;
     document.querySelectorAll('[data-qcat]').forEach((x) => x.setAttribute('aria-checked', String(x === qc)));
     const h = document.getElementById('qalh');
     if (h) h.textContent = linkText(Store.cur, DailyUI.qaCat);

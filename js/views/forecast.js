@@ -237,6 +237,10 @@ function vAccounts() {
     </article>`;
   }).join('');
 
+  const debtNote = nw.trackedDebts > 0.005
+    ? `<p class="xnote">🧾 ${L('You also track <b>{debts}</b> in Debts (combined net worth: <b>{tot}</b>).', 'También sigues <b>{debts}</b> en Deudas (patrimonio total combinado: <b>{tot}</b>).', { debts: fm(nw.trackedDebts), tot: fm(nw.netWithTrackedDebts) })} <button class="link" data-tab="forecast" data-sub="debts" style="color:var(--acc)">${L('View debts', 'Ver deudas')} →</button></p>`
+    : '';
+
   return `<section class="hero rise">
       <div>
         <p class="kicker">${L('Net worth snapshot', 'Patrimonio neto')}</p>
@@ -245,12 +249,12 @@ function vAccounts() {
       </div>
       <div class="figs">
         <div class="fig"><b class="ok">${fm(nw.assets)}</b><span>${L('Total assets', 'Total activos')}</span></div>
-        <div class="fig"><b class="${nw.liabilities > 0 ? 'bad' : ''}">${fm(nw.liabilities)}</b><span>${L('Credit cards owed', 'Tarjetas adeudadas')}</span></div>
+        <div class="fig"><b class="${nw.liabilities > 0 ? 'bad' : ''}">${fm(nw.liabilities)}</b><span>${nw.loans > 0 ? L('Total liabilities', 'Total pasivos') : L('Credit cards owed', 'Tarjetas adeudadas')}</span></div>
         <div class="fig"><b>${fm(nw.liquidCash)}</b><span>${L('Liquid cash (checking + cash)', 'Liquidez (cuenta + efectivo)')}</span></div>
         <div class="fig"><b>${fm(r2(nw.savings + nw.investments))}</b><span>${L('Savings & investments', 'Ahorros e inversiones')}</span></div>
       </div>
     </section>
-    ${floatBanner}
+    ${floatBanner}${debtNote}
     <section class="sect">
       <div class="secthead">
         <h2>${L('Your accounts', 'Tus cuentas')}</h2>

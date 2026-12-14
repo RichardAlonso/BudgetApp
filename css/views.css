@@ -1404,3 +1404,54 @@ td .rcchip { margin: 6px 0 0; }
 .setname { display: grid; gap: 6px; }
 .setname .hint { font-size: 13px; color: var(--mute); }
 .ob-warn { margin: 0 0 12px; border-color: var(--bad); color: var(--ink); }
+
+/* ---------- v3.4: Spending Pace markers, Refunds, Sankey flow, Encrypted backups ---------- */
+.track .pace-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  opacity: 0.72;
+  z-index: 2;
+  pointer-events: none;
+}
+.badge.ref {
+  background: var(--soft);
+  color: var(--acc);
+  font-weight: 600;
+}
+.ref-btn[aria-pressed="true"] {
+  background: var(--acc);
+  color: var(--accink);
+  border-color: var(--acc);
+}
+.damt.ok { color: var(--acc); font-weight: 600; }
+.sankey-wrap {
+  width: 100%;
+  overflow: hidden;
+  margin-top: 8px;
+}
+.sankey-wrap svg {
+  display: block;
+  width: 100%;
+  min-height: 220px;
+}
+.sk-flow {
+  cursor: pointer;
+  transition: fill-opacity 0.16s ease;
+}
+.sk-node {
+  cursor: pointer;
+}
+.bk-enc {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  display: grid;
+  gap: 10px;
+}
+.bk-enc label { display: grid; gap: 5px; font-weight: 600; font-size: 13.5px; }

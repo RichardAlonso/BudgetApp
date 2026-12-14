@@ -1,7 +1,7 @@
 /* 5-step onboarding wizard with live theme preview, 5 languages, and 12 currencies.
    Every choice is saved the moment it is made, and the current step is saved too, so a setup that is
    interrupted (app switched, phone locked, tab closed) resumes where it stopped instead of starting over. */
-import { CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES } from '../constants.js';
+import { CURRENCIES, EXTRA_CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES } from '../constants.js';
 import { currencyLocale, esc, fm, getLang, kLabel, L, nf, r2, setLocale, uid, wdShort } from '../i18n.js';
 import { dcName, dcOf, ensureMonth, getMonth, hasAny } from '../math.js';
 import { newDailyLine, seed } from '../seed.js';
@@ -49,9 +49,11 @@ function drawOb() {
       ${has ? '' : `<p class="ob-restore mute">${L('Already use Budget Planner on another device or in another browser?', '¿Ya usas el planificador en otro dispositivo o navegador?')} <button type="button" class="link" id="obrestore">${L('Open a backup file', 'Abrir una copia de seguridad')}</button></p>`}`;
   } else if (o.step === 1) {
     const fx = (c) => nf(currencyLocale(lang, c), c, {}).format(1234.5);
+    const isExtra = EXTRA_CURRENCIES.some((c) => c.code === st.currency);
     body = `<h1>${L('Your currency', 'Tu moneda')}</h1>
       <p class="mute">${L('Amounts across the app will use it.', 'Todos los montos de la app la usarán.')}</p>
-      <div class="ob-opts grid3">${CURRENCIES.map((c) => `<button class="ob-opt" data-ob="currency" data-v="${c.code}" aria-pressed="${st.currency === c.code}"><span class="mono">${esc(c.sym)}</span><b>${esc(L(c.en, c.es))}</b><span class="mute">${fx(c.code)}</span></button>`).join('')}</div>`;
+      <div class="ob-opts grid3">${CURRENCIES.map((c) => `<button class="ob-opt" data-ob="currency" data-v="${c.code}" aria-pressed="${st.currency === c.code}"><span class="mono">${esc(c.sym)}</span><b>${esc(L(c.en, c.es))}</b><span class="mute">${fx(c.code)}</span></button>`).join('')}</div>
+      <div class="ob-fields" style="margin-top:12px"><label>${L('More currencies', 'Más monedas')}<select id="obcur" aria-label="${L('More currencies', 'Más monedas')}"><option value="">${L('Other currency (CAD, CHF, PLN, UAH, COP, ARS)…', 'Otra moneda (CAD, CHF, PLN, UAH, COP, ARS)…')}</option>${EXTRA_CURRENCIES.map((c) => `<option value="${c.code}"${isExtra && st.currency === c.code ? ' selected' : ''}>${esc(c.sym)} ${c.code} · ${esc(L(c.en, c.es))} (${fx(c.code)})</option>`).join('')}</select></label></div>`;
   } else if (o.step === 2) {
     body = `<h1>${L('Make it yours', 'Hazlo tuyo')}</h1>
       <p class="mute">${L('Pick colors and a style. The preview updates as you go.', 'Elige colores y un estilo. La vista previa cambia al instante.')}</p>
@@ -101,6 +103,17 @@ function drawOb() {
     }
     drawOb();
   }));
+  const obCur = w.querySelector('#obcur');
+  if (obCur) {
+    obCur.onchange = () => {
+      if (!obCur.value) return;
+      st.currency = obCur.value;
+      setLocale(st);
+      applyLook();
+      Store.commit();
+      drawOb();
+    };
+  }
   w.querySelectorAll('[data-set]').forEach((b) => (b.onclick = () => {
     st[b.dataset.set] = b.dataset.v;
     applyLook();

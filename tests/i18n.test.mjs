@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ACCOUNT_TYPES, CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES, SHAPES } from '../js/constants.js';
+import { ACCOUNT_TYPES, ALL_CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES, SHAPES } from '../js/constants.js';
 import { FEEDBACK_TYPES } from '../js/feedback.js';
 import { dayN, fm, L, moN, pluralWord, rcN, setLocale, tc } from '../js/i18n.js';
 import { FR } from '../js/locales/fr.js';
@@ -49,7 +49,7 @@ function collectKeys(dir) {
   for (const f of Object.values(FONTS)) keys.add(f[0]);
   for (const s of Object.values(SHAPES)) keys.add(s[0]);
   for (const g of Object.values(GOALS)) keys.add(g[1]);
-  for (const c of CURRENCIES) keys.add(c.en);
+  for (const c of ALL_CURRENCIES) keys.add(c.en);
   for (const a of ACCOUNT_TYPES) keys.add(a.en);
   for (const fb of FEEDBACK_TYPES) keys.add(fb.en);
   return keys;
@@ -100,7 +100,7 @@ test('Russian 3-form plurals and category names work accurately', () => {
 
 test('All 5 languages and 12 currencies format without error', () => {
   for (const lang of Object.keys(LANGUAGES)) {
-    for (const c of CURRENCIES) {
+    for (const c of ALL_CURRENCIES) {
       setLocale({ lang, currency: c.code });
       const formatted = fm(1234.56);
       assert.ok(typeof formatted === 'string' && formatted.length >= 4, `${lang}/${c.code}: ${formatted}`);

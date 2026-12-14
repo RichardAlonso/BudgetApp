@@ -1,6 +1,7 @@
 /* Modals & forms: Income, Expense, Unified Purchase Log, Touch Paycheck Assign, Daily (drafts + voice + split), Catch-Up, Accounts, Wrap-Up, Settings */
-import { ACCOUNT_TYPES, CAT_COL, CURRENCIES, EXP_F, FONTS, GOALS, INC_F, LANGUAGES, PALETTES, SHAPES } from '../constants.js';
+import { ACCOUNT_TYPES, CAT_COL, CURRENCIES, DEF_CATS, EXP_F, EXTRA_CURRENCIES, FONTS, GOALS, INC_F, LANGUAGES, PALETTES, SHAPES } from '../constants.js';
 import { exportBillsICS, exportModal, importModal, openBackup, saveBackup } from '../backup.js';
+import { guessDailyCategory } from '../csv.js';
 import { feedbackModal } from '../feedback.js';
 import {
   addM, catOpt, currencyLocale, dim, ds, ensureFontLoaded, esc, fm, fqExp, fqInc, getCurrentMonthKey, getLang, getToday,
@@ -9,7 +10,7 @@ import {
 import {
   actv, asgOf, calcStartBalFromToday, cashflow, catBucket, catColor, cfStart, dailyMap, dcDef, dcName, dcOf, debtStart,
   ensureMonth, evalAmountExpr, expDates, extraChecks, fund, fundStart, getMonth, goalProgress,
-  hasData, isOccurrencePaid, limitState, lineName, linkSid, nEntries, paychecks, pcName, planned, snapshotNetWorth, suggestCore, totals,
+  hasData, isOccurrencePaid, limitState, lineName, linkSid, nEntries, paychecks, pcName, planned, snapshotNetWorth, suggestCore, suggestMerchants, totals,
 } from '../math.js';
 import { findDaily, rcField, rcSave, rcStats, rcThumb, rcViewer, wireRcField } from '../receipts.js';
 import { newDailyLine } from '../seed.js';
@@ -162,17 +163,22 @@ export function favRow(attr) {
   }).join('')}</div></div>`;
 }
 
-export function addDaily(date, amt, cat, note, rc) {
+export function addDaily(date, amt, cat, note, rc, refund = false) {
   const S = Store.S;
   const k = date.slice(0, 7);
   const before = limitState(S, k, cat, Store.memo);
   const x = { id: uid(), date, amt: r2(amt), cat, note: note || '' };
+  if (refund) x.refund = true;
   if (rc && rc.length) x.rc = [...rc];
   Store.checkpoint();
   ensureMonth(S, k).daily.push(x);
   S.settings.lastCat = cat;
   Store.commit();
   const dc = dcOf(S, cat);
+  if (refund) {
+    Store.toast(`↩ ${L('Refund', 'Reembolso')} +${fm(amt)} · ${dcName(dc, getLang())}`, true);
+    return;
+  }
   const after = limitState(S, k, cat, Store.memo);
   if (after && after.lvl !== 'ok' && (!before || before.lvl !== after.lvl)) {
     Store.toast(`${fm(amt)} ${L('added', 'añadido')} · ${after.lvl === 'over' ? '⛔' : '⚠'} ${limitMsg(after)}`, true);
@@ -581,9 +587,13 @@ export function logModal(sid) {
   const inMonth = now.getFullYear() === y && now.getMonth() === mo;
   const defDate = ds(Date.UTC(y, mo, inMonth ? now.getDate() : 1));
   let pendingRc = [];
+  let isRefund = false;
 
   openModal(
-    `<h2 id="dlgTitle">${L('Spending log', 'Registro de gastos')}: ${esc(e.name)}</h2>
+    `<div class="secthead" style="margin-bottom:4px">
+       <h2 id="dlgTitle">${L('Spending log', 'Registro de gastos')}: ${esc(e.name)}</h2>
+       <button type="button" class="fchip sm ref-btn" id="lrefBtn" aria-pressed="false" title="${L('Log a refund or reimbursement that reduces spending', 'Registrar un reembolso que descuenta del gasto')}">↩ ${L('Refund', 'Reembolso')}</button>
+     </div>
      <p class="mute" style="margin:0" id="lsum"></p>
      <form id="lf" class="logadd" novalidate>
        <label>${L('Date', 'Fecha')}<input type="date" name="date" value="${defDate}" min="${ds(Date.UTC(y, mo, 1))}" max="${ds(Date.UTC(y, mo, dim(y, mo)))}"></label>
@@ -599,6 +609,12 @@ export function logModal(sid) {
     (d) => {
       const f = d.querySelector('#lf');
       wireMathInput(f.amt, d.querySelector('#lmath'));
+
+      const refBtn = d.querySelector('#lrefBtn');
+      refBtn.onclick = () => {
+        isRefund = !isRefund;
+        refBtn.setAttribute('aria-pressed', String(isRefund));
+      };
 
       const drawPendingRc = () => {
         const box = d.querySelector('#lrcprev');
@@ -629,10 +645,11 @@ export function logModal(sid) {
         d.querySelector('#ll').innerHTML = Lg.length
           ? Lg.map((x) => {
             const dc = x.daily ? dcOf(S, x.cat) : null;
+            const isRef = !!x.refund;
             const rcChip = x.rc && x.rc.length
               ? ` <button type="button" class="rcchip" data-lrcview="${esc(x.id)}" data-daily="${x.daily ? '1' : '0'}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>`
               : '';
-            return `<li><span class="mute">${pd(x.date) ? sDate(pd(x.date)) : '—'}</span><span>${dc ? `<span aria-hidden="true">${esc(dc.emoji)}</span> ` : ''}${esc(x.note || (dc ? dcName(dc, lang) : L('Purchase', 'Compra')))}${dc ? ` <span class="badge">${L('daily', 'diario')}</span>` : ''}${rcChip}</span><span class="num">${fm(x.amt)}</span><button type="button" class="link" data-rm${x.daily ? 'd' : 'log'}="${esc(x.id)}" aria-label="${L('Remove', 'Quitar')}">×</button></li>`;
+            return `<li><span class="mute">${pd(x.date) ? sDate(pd(x.date)) : '—'}</span><span>${dc ? `<span aria-hidden="true">${esc(dc.emoji)}</span> ` : ''}${esc(x.note || (dc ? dcName(dc, lang) : L('Purchase', 'Compra')))}${isRef ? ` <span class="badge ref">↩ ${L('Refund', 'Reembolso')}</span>` : ''}${dc ? ` <span class="badge">${L('daily', 'diario')}</span>` : ''}${rcChip}</span><span class="num${isRef ? ' ok' : ''}">${isRef ? '+' : ''}${fm(Math.abs(x.amt))}</span><button type="button" class="link" data-rm${x.daily ? 'd' : 'log'}="${esc(x.id)}" aria-label="${L('Remove', 'Quitar')}">×</button></li>`;
           }).join('')
           : `<li class="mute" style="display:block">${L('No purchases logged yet.', 'Aún no hay compras registradas.')}</li>`;
 
@@ -662,8 +679,11 @@ export function logModal(sid) {
         Store.checkpoint();
         e.log = e.log || [];
         const entry = { id: uid(), date: f.date.value, amt: r2(amt), note: f.note.value.trim() };
+        if (isRefund) entry.refund = true;
         if (pendingRc.length) { entry.rc = [...pendingRc]; pendingRc = []; drawPendingRc(); }
         e.log.push(entry);
+        isRefund = false;
+        refBtn.setAttribute('aria-pressed', 'false');
         Store.commit();
         f.amt.value = '';
         f.note.value = '';
@@ -799,6 +819,8 @@ export function dailyModal(id, date, prefill = null) {
   let cat = dcOf(S, it.cat)?.id || S.settings.dcats[0].id;
   const rcs = [...(it.rc || [])];
   let splitOn = !f && !prefill && !!draft?.splitOn;
+  let refundOn = !!(f ? f.x.refund : (!prefill && !splitOn && draft?.refundOn));
+  let manualCat = !!f;
   const secondCat = (S.settings.dcats.find((x) => x.id !== cat) || S.settings.dcats[0]).id;
   let splits = (!f && !prefill && Array.isArray(draft?.splits) && draft.splits.length >= 2)
     ? draft.splits.map((x) => ({ cat: x.cat, amt: x.amt || '', note: x.note || '' }))
@@ -809,12 +831,17 @@ export function dailyModal(id, date, prefill = null) {
 
   const catSelOpts = (sel) => S.settings.dcats.map((dc) => `<option value="${esc(dc.id)}"${dc.id === sel ? ' selected' : ''}>${esc(dc.emoji)} ${esc(dcName(dc, lang))}</option>`).join('');
   const hasVoice = supportsVoice();
+  const merchants = suggestMerchants(S, 50);
+  const merchList = merchants.length
+    ? `<datalist id="dmMerch">${merchants.map((m) => `<option value="${esc(m.note)}"></option>`).join('')}</datalist>`
+    : '';
 
   openModal(
     `<form id="df" novalidate>
       <div class="secthead" style="margin-bottom:8px">
         <h2 id="dlgTitle">${f ? L('Edit daily expense', 'Editar gasto diario') : L('Add a daily expense', 'Añadir un gasto diario')}</h2>
         <div class="row">
+          <button type="button" class="fchip ref-btn" id="drefBtn" aria-pressed="${refundOn}" title="${L('Log a refund or reimbursement that reduces spending', 'Registrar un reembolso que descuenta del gasto')}">↩ ${L('Refund', 'Reembolso')}</button>
           ${hasVoice ? `<button type="button" class="fchip voice-btn" id="dvoiceBtn" aria-pressed="false" title="${L('Speak an expense (e.g. 14.50 coffee Starbucks)', 'Dicta un gasto (p. ej. 14.50 café Starbucks)')}">🎤 ${L('Voice', 'Voz')}</button>` : ''}
           <button type="button" class="fchip" id="dsplitBtn" aria-pressed="${splitOn}">✂ ${L('Split', 'Dividir')}</button>
         </div>
@@ -822,7 +849,7 @@ export function dailyModal(id, date, prefill = null) {
       ${restoredDraft ? `<div class="draft-pill" id="ddraftPill"><span>📝 ${L('Draft restored from earlier', 'Borrador recuperado')}</span><button type="button" class="link" id="ddraftClr">${L('Clear', 'Borrar')}</button></div>` : ''}
       ${f ? '' : favRow('data-mfav')}
       <label class="bigamt math-wrap">
-        <span id="damtLab">${splitOn ? L('Total amount', 'Monto total') : L('Amount', 'Monto')} <span class="hint">${L('supports math like 48/2 or 12+4.5', 'acepta cálculos como 48/2 o 12+4.5')}</span></span>
+        <span id="damtLab">${splitOn ? L('Total amount', 'Monto total') : refundOn ? L('Refund amount', 'Monto del reembolso') : L('Amount', 'Monto')} <span class="hint">${L('supports math like 48/2 or 12+4.5', 'acepta cálculos como 48/2 o 12+4.5')}</span></span>
         <input name="amt" type="text" inputmode="decimal" placeholder="0.00" value="${esc(it.amt)}" autofocus>
         <span id="dmath" class="math-prev" hidden></span>
       </label>
@@ -840,8 +867,9 @@ export function dailyModal(id, date, prefill = null) {
       </div>
       <div class="two">
         <label>${L('Date', 'Fecha')}<input type="date" name="date" value="${esc(it.date)}"></label>
-        <label>${L('Note', 'Nota')} <span class="hint">${L('optional', 'opcional')}</span><input name="note" maxlength="60" value="${esc(it.note)}" placeholder="${L('e.g. Lunch with Ana', 'p. ej. Comida con Ana')}"></label>
+        <label>${L('Note', 'Nota')} <span class="hint">${L('optional', 'opcional')}</span><input name="note" maxlength="60" list="dmMerch" autocomplete="off" value="${esc(it.note)}" placeholder="${L('e.g. Lunch with Ana', 'p. ej. Comida con Ana')}"></label>
       </div>
+      ${merchList}
       ${rcField()}
       <p id="derr" class="bad" hidden></p>
       <div class="actions">${f ? `<button type="button" class="btn danger" id="ddel">${L('Delete', 'Eliminar')}</button>` : ''}<span class="sp"></span><button type="button" class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button>${f ? '' : `<button type="button" class="btn" id="dmore">${L('Save & add another', 'Guardar y añadir otro')}</button>`}<button class="btn primary">${L('Save', 'Guardar')}</button></div>
@@ -851,15 +879,21 @@ export function dailyModal(id, date, prefill = null) {
       const rcDraw = wireRcField(d, rcs);
       wireMathInput(fmEl.amt, d.querySelector('#dmath'));
       const lh = () => (d.querySelector('#lh').textContent = linkText((fmEl.date.value || todayStr).slice(0, 7), cat));
+      const byNote = new Map(merchants.map((m) => [m.note.toLowerCase(), m]));
 
       const persistDraft = () => {
         if (f) return;
-        const hasVal = fmEl.amt.value.trim() || fmEl.note.value.trim() || rcs.length || splitOn;
+        const hasVal = fmEl.amt.value.trim() || fmEl.note.value.trim() || rcs.length || splitOn || refundOn;
         if (!hasVal) clearDraft();
-        else saveDraft({ amt: fmEl.amt.value, cat, note: fmEl.note.value, date: fmEl.date.value, rcs: [...rcs], splitOn, splits });
+        else saveDraft({ amt: fmEl.amt.value, cat, note: fmEl.note.value, date: fmEl.date.value, rcs: [...rcs], splitOn, refundOn, splits });
       };
 
-      const selectCat = (newCat) => {
+      const paintAmtLabel = () => {
+        d.querySelector('#damtLab').innerHTML = `${splitOn ? L('Total amount', 'Monto total') : refundOn ? L('Refund amount', 'Monto del reembolso') : L('Amount', 'Monto')} <span class="hint">${L('supports math like 48/2 or 12+4.5', 'acepta cálculos como 48/2 o 12+4.5')}</span>`;
+      };
+
+      const selectCat = (newCat, isManual = false) => {
+        if (isManual) manualCat = true;
         cat = dcOf(S, newCat)?.id || cat;
         d.querySelectorAll('[data-mcat]').forEach((x) => x.setAttribute('aria-checked', String(x.dataset.mcat === cat)));
         lh();
@@ -930,11 +964,15 @@ export function dailyModal(id, date, prefill = null) {
 
       const toggleSplit = () => {
         splitOn = !splitOn;
+        if (splitOn && refundOn) {
+          refundOn = false;
+          d.querySelector('#drefBtn').setAttribute('aria-pressed', 'false');
+        }
         const btn = d.querySelector('#dsplitBtn');
         btn.setAttribute('aria-pressed', String(splitOn));
         d.querySelector('#dsingleCat').hidden = splitOn;
         d.querySelector('#dsplitBox').hidden = !splitOn;
-        d.querySelector('#damtLab').innerHTML = `${splitOn ? L('Total amount', 'Monto total') : L('Amount', 'Monto')} <span class="hint">${L('supports math like 48/2 or 12+4.5', 'acepta cálculos como 48/2 o 12+4.5')}</span>`;
+        paintAmtLabel();
         if (splitOn) {
           splits[0].cat = cat;
           const tot = parseAmountField(fmEl.amt.value);
@@ -948,6 +986,14 @@ export function dailyModal(id, date, prefill = null) {
         persistDraft();
       };
 
+      const toggleRefund = () => {
+        refundOn = !refundOn;
+        if (refundOn && splitOn) toggleSplit();
+        d.querySelector('#drefBtn').setAttribute('aria-pressed', String(refundOn));
+        paintAmtLabel();
+        persistDraft();
+      };
+
       const draftClr = d.querySelector('#ddraftClr');
       if (draftClr) {
         draftClr.onclick = () => {
@@ -958,6 +1004,7 @@ export function dailyModal(id, date, prefill = null) {
           rcs.length = 0;
           rcDraw();
           if (splitOn) toggleSplit();
+          if (refundOn) toggleRefund();
           d.querySelector('#ddraftPill')?.remove();
           fmEl.amt.focus();
         };
@@ -993,6 +1040,7 @@ export function dailyModal(id, date, prefill = null) {
       if (vbtn) vbtn.onclick = runVoice;
       if (prefill?.autoVoice && hasVoice) setTimeout(runVoice, 250);
 
+      d.querySelector('#drefBtn').onclick = toggleRefund;
       d.querySelector('#dsplitBtn').onclick = toggleSplit;
       d.querySelector('#dsplitAdd').onclick = () => {
         const usedCats = new Set(splits.map((s) => s.cat));
@@ -1002,10 +1050,28 @@ export function dailyModal(id, date, prefill = null) {
         persistDraft();
       };
       fmEl.amt.addEventListener('input', () => { updateRem(); persistDraft(); });
-      fmEl.note.addEventListener('input', persistDraft);
+      fmEl.note.addEventListener('input', () => {
+        persistDraft();
+        if (splitOn) return;
+        const raw = fmEl.note.value.trim();
+        if (raw.length < 3) return;
+        const exact = byNote.get(raw.toLowerCase());
+        if (exact) {
+          if (!manualCat) selectCat(exact.cat);
+          if (!fmEl.amt.value.trim() && exact.amt > 0) {
+            fmEl.amt.value = String(exact.amt);
+            fmEl.amt.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          return;
+        }
+        if (!manualCat) {
+          const guessed = guessDailyCategory(raw, S);
+          if (guessed && guessed !== 'other') selectCat(guessed);
+        }
+      });
       fmEl.date.addEventListener('change', () => { lh(); persistDraft(); });
 
-      d.querySelectorAll('[data-mcat]').forEach((b) => (b.onclick = () => selectCat(b.dataset.mcat)));
+      d.querySelectorAll('[data-mcat]').forEach((b) => (b.onclick = () => selectCat(b.dataset.mcat, true)));
       d.querySelector('#dlkset').onclick = () => { closeModal(); settingsModal('daily'); };
       d.querySelectorAll('[data-mfav]').forEach((b) => (b.onclick = () => {
         const dt = pd(fmEl.date.value) ? fmEl.date.value : todayStr;
@@ -1068,6 +1134,7 @@ export function dailyModal(id, date, prefill = null) {
           Store.checkpoint();
           const nk = dt.slice(0, 7);
           Object.assign(f.x, { amt: r2(amt), cat, note: fmEl.note.value.trim(), date: dt });
+          if (refundOn) f.x.refund = true; else delete f.x.refund;
           if (rcs.length) f.x.rc = [...rcs]; else delete f.x.rc;
           if (nk !== f.k) {
             S.months[f.k].daily = S.months[f.k].daily.filter((x) => x !== f.x);
@@ -1080,9 +1147,16 @@ export function dailyModal(id, date, prefill = null) {
           return;
         }
         clearDraft();
-        addDaily(dt, amt, cat, fmEl.note.value.trim(), rcs);
-        if (more) { fmEl.amt.value = ''; fmEl.note.value = ''; d.querySelector('#dmath').hidden = true; rcs.length = 0; rcDraw(); fmEl.amt.focus(); }
-        else closeModal();
+        addDaily(dt, amt, cat, fmEl.note.value.trim(), rcs, refundOn);
+        if (more) {
+          fmEl.amt.value = ''; fmEl.note.value = ''; d.querySelector('#dmath').hidden = true;
+          rcs.length = 0; rcDraw();
+          if (refundOn) toggleRefund();
+          manualCat = false;
+          fmEl.amt.focus();
+        } else {
+          closeModal();
+        }
       };
       fmEl.onsubmit = (ev) => { ev.preventDefault(); go(false); };
       if (!f) d.querySelector('#dmore').onclick = () => go(true);
@@ -1172,7 +1246,7 @@ export function accountModal(id = null) {
         <label>${L('Type', 'Tipo')}<select name="type">${typeOpts}</select></label>
         <label><span id="ablab">${L('Current balance', 'Saldo actual')}</span><input name="balance" type="number" step="0.01" inputmode="decimal" required value="${esc(it.balance)}" placeholder="0.00"></label>
       </div>
-      <p class="note" id="acreditNote" hidden>${L('For credit cards, enter what you currently owe as a positive number (e.g. 450). We subtract it from your assets to calculate net worth.', 'Para tarjetas de crédito, escribe lo que debes en positivo (p. ej. 450). Se resta de tus activos para calcular tu patrimonio neto.')}</p>
+      <p class="note" id="acreditNote" hidden>${L('For credit cards and loans, enter what you currently owe as a positive number (e.g. 450). We subtract it from your assets to calculate net worth.', 'Para tarjetas y préstamos, escribe lo que debes en positivo (p. ej. 450). Se resta de tus activos para calcular tu patrimonio neto.')}</p>
       <p id="aerr" class="bad" hidden></p>
       <div class="actions">
         ${ex ? `<button type="button" class="btn danger" id="adel">${L('Delete', 'Eliminar')}</button>` : ''}
@@ -1183,10 +1257,11 @@ export function accountModal(id = null) {
     </form>`,
     (d) => {
       const f = d.querySelector('#af');
+      const isLiabType = (t) => t === 'credit' || t === 'loan';
       const updNote = () => {
-        const isCC = f.type.value === 'credit';
-        d.querySelector('#acreditNote').hidden = !isCC;
-        d.querySelector('#ablab').textContent = isCC ? L('Amount owed', 'Saldo adeudado') : L('Current balance', 'Saldo actual');
+        const isLiab = isLiabType(f.type.value);
+        d.querySelector('#acreditNote').hidden = !isLiab;
+        d.querySelector('#ablab').textContent = isLiab ? L('Amount owed', 'Saldo adeudado') : L('Current balance', 'Saldo actual');
       };
       f.type.onchange = updNote;
       updNote();
@@ -1214,7 +1289,7 @@ export function accountModal(id = null) {
           id: ex ? ex.id : 'acc_' + uid(),
           name,
           type: f.type.value,
-          balance: f.type.value === 'credit' ? Math.abs(r2(+bal)) : r2(+bal),
+          balance: isLiabType(f.type.value) ? Math.abs(r2(+bal)) : r2(+bal),
           updatedAt: Date.now(),
         };
         if (ex) Object.assign(ex, entry);
@@ -1306,8 +1381,9 @@ export function registerSettingsHooks(hooks) {
 }
 
 export function lookPickers(st) {
+  const isExtra = EXTRA_CURRENCIES.some((c) => c.code === st.currency);
   return `<div class="setgrp"><span class="tlab">${L('Language', 'Idioma')}</span><div class="seg" role="group">${Object.entries(LANGUAGES).map(([k, info]) => `<button type="button" data-set="lang" data-v="${k}" aria-pressed="${st.lang === k}">${esc(info.name)}</button>`).join('')}</div></div>
-  <div class="setgrp"><span class="tlab">${L('Currency', 'Moneda')}</span><div class="seg" role="group">${CURRENCIES.map((c) => `<button type="button" data-set="currency" data-v="${c.code}" aria-pressed="${st.currency === c.code}">${esc(c.sym)} ${c.code}</button>`).join('')}</div></div>
+  <div class="setgrp"><span class="tlab">${L('Currency', 'Moneda')}</span><div class="seg" role="group">${CURRENCIES.map((c) => `<button type="button" data-set="currency" data-v="${c.code}" aria-pressed="${st.currency === c.code}">${esc(c.sym)} ${c.code}</button>`).join('')}</div><select data-set-sel="currency" aria-label="${L('More currencies', 'Más monedas')}" style="margin-top:6px"><option value="">${L('Other currency (CAD, CHF, PLN, UAH, COP, ARS)…', 'Otra moneda (CAD, CHF, PLN, UAH, COP, ARS)…')}</option>${EXTRA_CURRENCIES.map((c) => `<option value="${c.code}"${isExtra && st.currency === c.code ? ' selected' : ''}>${esc(c.sym)} ${c.code} · ${esc(L(c.en, c.es))}</option>`).join('')}</select></div>
   <div class="setgrp"><span class="tlab">${L('Color theme', 'Tema de color')}</span><div class="pals">${Object.entries(PALETTES).map(([k, p]) => `<button type="button" class="pal" data-set="palette" data-v="${k}" aria-pressed="${st.palette === k}" style="--a:${p[2]};--b:${p[3]}"><i></i><span>${L(p[0], p[1])}</span></button>`).join('')}</div></div>
   <div class="setgrp"><span class="tlab">${L('Light or dark', 'Claro u oscuro')}</span><div class="seg" role="group">${[['auto', L('Match device', 'Según el dispositivo')], ['light', L('Light', 'Claro')], ['dark', L('Dark', 'Oscuro')]].map(([k, l]) => `<button type="button" data-set="theme" data-v="${k}" aria-pressed="${st.theme === k}">${l}</button>`).join('')}</div></div>
   <div class="setgrp"><span class="tlab">${L('Type style', 'Tipografía')}</span><div class="seg fonts" role="group">${Object.entries(FONTS).map(([k, f]) => `<button type="button" data-set="font" data-v="${k}" aria-pressed="${st.font === k}" style="font-family:${esc(f[2])}">${L(f[0], f[1])}</button>`).join('')}</div></div>
@@ -1323,6 +1399,7 @@ export function wireLook(d, after) {
     after();
   }));
   d.querySelectorAll('[data-set-sel]').forEach((sel) => (sel.onchange = () => {
+    if (!sel.value) return;
     Store.S.settings[sel.dataset.setSel] = sel.value;
     if (sel.dataset.setSel === 'currency' || sel.dataset.setSel === 'lang') setLocale(Store.S.settings);
     applyLook();
@@ -1517,7 +1594,7 @@ export function settingsModal(initialTab) {
       });
       q('#clrA').onclick = () => confirmDialog({
         title: L('Delete everything?', '¿Borrar todos los datos?'),
-        message: L('This erases all months, favorites, and daily links on this device.', 'Esto borra todos los meses, favoritos y vínculos diarios en este dispositivo.'),
+        message: L('This erases all months, accounts, favorites, goals, and daily links on this device.', 'Esto borra todos los meses, cuentas, favoritos, metas y vínculos diarios en este dispositivo.'),
         detail: L('You can undo right after (receipts stay restorable until automatically cleaned up). Save a backup file first if you want a permanent copy.', 'Puedes deshacerlo justo después (los recibos siguen recuperables hasta limpiarse automáticamente). Guarda una copia antes si quieres conservarlos.'),
         confirmLabel: L('Delete everything', 'Borrar todo'),
         onConfirm: () => {
@@ -1526,6 +1603,13 @@ export function settingsModal(initialTab) {
           Store.S.settings.dailyLine = null;
           Store.S.settings.dcats.forEach((dc) => { dc.link = null; dc.limit = null; });
           Store.S.settings.favs = [];
+          Store.S.settings.accounts = [];
+          Store.S.settings.netWorthHistory = {};
+          Store.S.settings.goals = [];
+          Store.S.settings.name = '';
+          Store.S.settings.categories = [...DEF_CATS];
+          Store.S.settings.catColors = {};
+          Store.S.settings.catBuckets = {};
           Store.S.example = false;
           Store.S.seeded = true;
           Store.commit();

@@ -4,7 +4,7 @@ import { r2 } from './i18n.js';
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 function dailySig(x) {
-  return `${x.date || ''}|${r2(x.amt)}|${x.cat || ''}|${(x.note || '').trim().toLowerCase()}`;
+  return `${x.date || ''}|${x.refund ? 'R' : 'E'}|${r2(x.amt)}|${x.cat || ''}|${(x.note || '').trim().toLowerCase()}`;
 }
 
 function mergeLogs(a = [], b = []) {

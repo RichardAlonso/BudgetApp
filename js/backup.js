@@ -1,5 +1,6 @@
-/* Backup JSON export/import with Smart Partner Merge, .ics calendar export, CSV & bank statement modals, printable summary */
+/* Backup JSON export/import with Smart Partner Merge, passphrase encryption, Web Share, .ics calendar export, CSV & bank statement modals, printable summary */
 import { DEF_CATS } from './constants.js';
+import { decryptBackup, encryptBackup, isEncryptedBackup, supportsCrypto } from './crypto.js';
 import { fromCSV, isPlannerCSV, parseBankCSV, toCSV } from './csv.js';
 import {
   addM, dfmt, esc, fm, getLang, getTodayStr, kLabel, kp, L, lDate, mName, moN, pd, pluralWord, r2, rcN, sDate, setLocale, tc, uid,
@@ -24,6 +25,16 @@ export function download(name, data, type) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(u), 4000);
   return Promise.resolve(true);
+}
+
+function canShareFiles() {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.share || !navigator.canShare) return false;
+    const probe = new File(['{}'], 'test.json', { type: 'application/json' });
+    return navigator.canShare({ files: [probe] });
+  } catch {
+    return false;
+  }
 }
 
 export async function exportBillsICS(monthsAhead = 3) {
@@ -61,18 +72,86 @@ async function buildPayload(withRc = true) {
   return out;
 }
 
-export async function saveBackup() {
-  try {
-    const p = await buildPayload(true);
-    const name = `${L('budget-backup', 'copia-presupuesto')}-${getTodayStr()}.json`;
-    await download(name, new Blob([JSON.stringify(p)], { type: 'application/json' }), 'application/json');
-    Store.S.settings.lastBackupAt = Date.now();
-    Store.S.settings.backupSnoozeUntil = null;
-    Store.commit();
-    Store.toast(L('Saved {name}', 'Guardado {name}', { name }));
-  } catch {
-    Store.toast(L('The download was cancelled or blocked.', 'La descarga se canceló o bloqueó.'));
-  }
+export function saveBackup() {
+  const shareOk = canShareFiles();
+  const cryptoOk = supportsCrypto();
+  return new Promise((resolve) => {
+    openModal(
+      `<form id="bkSaveF" novalidate>
+        <h2 id="dlgTitle">💾 ${L('Save backup file', 'Guardar copia de seguridad')}</h2>
+        <p class="mute" style="margin:0">${L('Includes every month, account, setting, and receipt photo. Restore or merge it on any device.', 'Incluye todos los meses, cuentas, ajustes y recibos. Restáurala o combínala en cualquier dispositivo.')}</p>
+        ${cryptoOk ? `<label class="check" style="margin-top:12px;align-items:flex-start"><input type="checkbox" id="bkEncOn"><span><b>🔒 ${L('Protect with a password (AES-256)', 'Proteger con contraseña (AES-256)')}</b><br><span class="hint">${L('Encrypts the file on your device so it’s safe in iCloud, Google Drive, or messaging apps.', 'Cifra el archivo en tu dispositivo para guardarlo con seguridad en iCloud, Google Drive o mensajería.')}</span></span></label>
+        <div class="bk-enc" id="bkEncBox" hidden>
+          <label>${L('Backup password', 'Contraseña de la copia')}<input type="password" id="bkPass" autocomplete="new-password" placeholder="${L('At least 4 characters', 'Al menos 4 caracteres')}"></label>
+          <label>${L('Confirm password', 'Confirmar contraseña')}<input type="password" id="bkPass2" autocomplete="new-password"></label>
+          <p class="mute" style="margin:0;font-size:12.5px">⚠ ${L('Remember this password — there is no server, so it cannot be recovered if lost.', 'Recuerda esta contraseña: no hay servidor, así que no se puede recuperar si se pierde.')}</p>
+        </div>` : ''}
+        <p id="bkErr" class="bad" hidden></p>
+        <div class="actions" style="margin-top:16px">
+          <span class="sp"></span>
+          <button type="button" class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button>
+          ${shareOk ? `<button type="button" class="btn" id="bkShare">📤 ${L('Share file', 'Compartir')}</button>` : ''}
+          <button type="submit" class="btn primary" id="bkDl">💾 ${L('Download file', 'Descargar archivo')}</button>
+        </div>
+      </form>`,
+      (d) => {
+        const encChk = d.querySelector('#bkEncOn');
+        const encBox = d.querySelector('#bkEncBox');
+        if (encChk && encBox) {
+          encChk.onchange = () => {
+            encBox.hidden = !encChk.checked;
+            if (encChk.checked) d.querySelector('#bkPass')?.focus();
+          };
+        }
+        const err = (t) => { const e = d.querySelector('#bkErr'); e.textContent = t; e.hidden = false; };
+        const run = async (mode) => {
+          d.querySelector('#bkErr').hidden = true;
+          const useEnc = !!(encChk && encChk.checked);
+          let pass = '';
+          if (useEnc) {
+            pass = d.querySelector('#bkPass').value;
+            const pass2 = d.querySelector('#bkPass2').value;
+            if (pass.length < 4) return err(L('Use at least 4 characters for the password.', 'Usa al menos 4 caracteres para la contraseña.'));
+            if (pass !== pass2) return err(L('The two passwords don’t match.', 'Las dos contraseñas no coinciden.'));
+          }
+          const dlBtn = d.querySelector('#bkDl');
+          const shBtn = d.querySelector('#bkShare');
+          if (dlBtn) dlBtn.disabled = true;
+          if (shBtn) shBtn.disabled = true;
+          try {
+            const payload = await buildPayload(true);
+            const outObj = useEnc ? await encryptBackup(payload, pass) : payload;
+            const json = JSON.stringify(outObj);
+            const base = `${L('budget-backup', 'copia-presupuesto')}-${getTodayStr()}`;
+            const name = useEnc ? `${base}.encrypted.json` : `${base}.json`;
+            if (mode === 'share' && shareOk) {
+              const file = new File([json], name, { type: 'application/json' });
+              await navigator.share({ files: [file], title: L('Budget Planner backup', 'Copia de Budget Planner') });
+            } else {
+              await download(name, new Blob([json], { type: 'application/json' }), 'application/json');
+            }
+            Store.S.settings.lastBackupAt = Date.now();
+            Store.S.settings.backupSnoozeUntil = null;
+            closeModal();
+            Store.commit();
+            Store.toast(useEnc
+              ? L('Saved encrypted backup {name}', 'Copia cifrada guardada: {name}', { name })
+              : L('Saved {name}', 'Guardado {name}', { name }));
+            resolve(true);
+          } catch (e) {
+            if (dlBtn) dlBtn.disabled = false;
+            if (shBtn) shBtn.disabled = false;
+            if (e && e.name === 'AbortError') return;
+            err(L('The download was cancelled or blocked.', 'La descarga se canceló o bloqueó.'));
+          }
+        };
+        d.querySelector('#bkSaveF').onsubmit = (ev) => { ev.preventDefault(); run('download'); };
+        const shBtn = d.querySelector('#bkShare');
+        if (shBtn) shBtn.onclick = () => run('share');
+        d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => { closeModal(); resolve(false); }));
+      }
+    );
+  });
 }
 
 function readPayload(text) {
@@ -84,10 +163,108 @@ function readPayload(text) {
     const el = new DOMParser().parseFromString(t, 'text/html').getElementById('budget-data');
     if (el) try { p = JSON.parse(el.textContent); } catch {}
   }
+  if (isEncryptedBackup(p)) return p;
   if (!p || p.app !== 'monthly-budget-planner' || !p.data || typeof p.data !== 'object') {
     throw new Error(L('That file isn’t a backup from this planner.', 'Ese archivo no es una copia de este planificador.'));
   }
   return p;
+}
+
+function showOpenBackupChoice(p, defaultMode) {
+  const months = Object.keys(p.data.months || {}).filter((k) => hasAny(p.data.months[k]));
+  const nr = Object.keys(p.receipts || {}).length;
+  const hasLocal = Object.values(Store.S.months || {}).some(hasAny) && !Store.S.example;
+  const preview = hasLocal ? mergeStates(Store.S, p.data).stats : null;
+  const initMode = hasLocal ? defaultMode : 'replace';
+
+  const mergeHint = preview
+    ? L('Adds {d} daily {dw}, {e} bills/expenses, and {m} new {mw} without erasing your own.', 'Añade {d} gastos diarios, {e} partidas y {m} meses nuevos sin borrar los tuyos.', {
+      d: preview.dailyAdded,
+      dw: pluralWord(preview.dailyAdded, 'entry'),
+      e: preview.expensesAdded + preview.incomesAdded,
+      m: preview.monthsAdded,
+      mw: pluralWord(preview.monthsAdded, 'month'),
+    })
+    : L('Combines both files cleanly without overwriting your entries.', 'Combina ambos archivos sin sobrescribir tus registros.');
+
+  openModal(
+    `<h2 id="dlgTitle">📂 ${L('Open this backup?', '¿Abrir esta copia?')}</h2>
+     <p>${L('Saved {date}: {mo} with data{rc}.', 'Guardada el {date}: {mo} con datos{rc}.', {
+       date: lDate(p.savedAt || p.t),
+       mo: moN(months.length),
+       rc: nr ? `, ${rcN(nr)}` : '',
+     })}</p>
+     <div class="choices">
+       ${hasLocal ? `<label><input type="radio" name="bkmode" value="merge"${initMode === 'merge' ? ' checked' : ''}><span><b>🤝 ${L('Smart merge (couples / another device)', 'Combinación inteligente (pareja / otro dispositivo)')}</b><br><span class="mute">${esc(mergeHint)}</span></span></label>` : ''}
+       <label><input type="radio" name="bkmode" value="replace"${initMode === 'replace' ? ' checked' : ''}><span><b>📂 ${L('Replace everything', 'Reemplazar todo')}</b><br><span class="mute">${L('Replaces the budget that’s here now with this file. You can undo right after.', 'Reemplaza el presupuesto que hay ahora por este archivo. Puedes deshacerlo justo después.')}</span></span></label>
+     </div>
+     <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary" id="bkgo">${L('Continue', 'Continuar')}</button></div>`,
+    (d) => {
+      d.querySelector('#bkgo').onclick = async () => {
+        const mode = d.querySelector('input[name=bkmode]:checked')?.value || 'replace';
+        await putReceipts(p.receipts);
+        Store.checkpoint();
+        const tomb = Store.S.tomb;
+        if (mode === 'merge') {
+          const { merged, stats } = mergeStates(Store.S, p.data);
+          Store.S = normalizeState(merged);
+          if (tomb) Store.S.tomb = tomb;
+          closeModal();
+          Store.commit();
+          Store.toast(
+            L('Merged! Added {d} daily {dw} and {e} budget items.', '¡Combinado! Se añadieron {d} gastos diarios y {e} partidas.', {
+              d: stats.dailyAdded,
+              dw: pluralWord(stats.dailyAdded, 'entry'),
+              e: stats.expensesAdded + stats.incomesAdded,
+            }),
+            true
+          );
+        } else {
+          Store.S = normalizeState(JSON.parse(JSON.stringify(p.data)));
+          if (tomb) Store.S.tomb = tomb;
+          setLocale(Store.S.settings);
+          closeModal();
+          Store.commit();
+          Store.toast(L('Backup opened.', 'Copia abierta.'), true);
+        }
+      };
+    }
+  );
+}
+
+function promptDecryptBackup(envelope, defaultMode) {
+  openModal(
+    `<form id="bkDecF" novalidate>
+      <h2 id="dlgTitle">🔒 ${L('Unlock encrypted backup', 'Desbloquear copia cifrada')}</h2>
+      <p class="mute" style="margin:0 0 12px">${L('Saved {date}. Enter the password you used when saving this backup.', 'Guardada el {date}. Escribe la contraseña que usaste al guardar esta copia.', { date: lDate(envelope.savedAt || Date.now()) })}</p>
+      <label>${L('Backup password', 'Contraseña de la copia')}<input type="password" id="bkDecPass" autocomplete="current-password" required autofocus></label>
+      <p id="bkDecErr" class="bad" hidden></p>
+      <div class="actions" style="margin-top:16px">
+        <span class="sp"></span>
+        <button type="button" class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button>
+        <button type="submit" class="btn primary" id="bkDecGo">${L('Unlock', 'Desbloquear')}</button>
+      </div>
+    </form>`,
+    (d) => {
+      const form = d.querySelector('#bkDecF');
+      const err = (t) => { const e = d.querySelector('#bkDecErr'); e.textContent = t; e.hidden = false; };
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const pass = d.querySelector('#bkDecPass').value;
+        if (!pass) return err(L('Enter the backup password.', 'Escribe la contraseña de la copia.'));
+        const btn = d.querySelector('#bkDecGo');
+        btn.disabled = true;
+        try {
+          const decrypted = await decryptBackup(envelope, pass);
+          showOpenBackupChoice(decrypted, defaultMode);
+        } catch {
+          btn.disabled = false;
+          err(L('Wrong password or damaged backup file. Try again.', 'Contraseña incorrecta o archivo dañado. Intenta de nuevo.'));
+          d.querySelector('#bkDecPass')?.select();
+        }
+      };
+    }
+  );
 }
 
 export function openBackup(defaultMode = 'merge') {
@@ -99,65 +276,11 @@ export function openBackup(defaultMode = 'merge') {
     if (!f) return;
     let p;
     try { p = readPayload(await f.text()); } catch (e) { Store.toast(e.message); return; }
-    const months = Object.keys(p.data.months || {}).filter((k) => hasAny(p.data.months[k]));
-    const nr = Object.keys(p.receipts || {}).length;
-    const hasLocal = Object.values(Store.S.months || {}).some(hasAny) && !Store.S.example;
-    const preview = hasLocal ? mergeStates(Store.S, p.data).stats : null;
-    const initMode = hasLocal ? defaultMode : 'replace';
-
-    const mergeHint = preview
-      ? L('Adds {d} daily {dw}, {e} bills/expenses, and {m} new {mw} without erasing your own.', 'Añade {d} gastos diarios, {e} partidas y {m} meses nuevos sin borrar los tuyos.', {
-        d: preview.dailyAdded,
-        dw: pluralWord(preview.dailyAdded, 'entry'),
-        e: preview.expensesAdded + preview.incomesAdded,
-        m: preview.monthsAdded,
-        mw: pluralWord(preview.monthsAdded, 'month'),
-      })
-      : L('Combines both files cleanly without overwriting your entries.', 'Combina ambos archivos sin sobrescribir tus registros.');
-
-    openModal(
-      `<h2 id="dlgTitle">📂 ${L('Open this backup?', '¿Abrir esta copia?')}</h2>
-       <p>${L('Saved {date}: {mo} with data{rc}.', 'Guardada el {date}: {mo} con datos{rc}.', {
-         date: lDate(p.savedAt || p.t),
-         mo: moN(months.length),
-         rc: nr ? `, ${rcN(nr)}` : '',
-       })}</p>
-       <div class="choices">
-         ${hasLocal ? `<label><input type="radio" name="bkmode" value="merge"${initMode === 'merge' ? ' checked' : ''}><span><b>🤝 ${L('Smart merge (couples / another device)', 'Combinación inteligente (pareja / otro dispositivo)')}</b><br><span class="mute">${esc(mergeHint)}</span></span></label>` : ''}
-         <label><input type="radio" name="bkmode" value="replace"${initMode === 'replace' ? ' checked' : ''}><span><b>📂 ${L('Replace everything', 'Reemplazar todo')}</b><br><span class="mute">${L('Replaces the budget that’s here now with this file. You can undo right after.', 'Reemplaza el presupuesto que hay ahora por este archivo. Puedes deshacerlo justo después.')}</span></span></label>
-       </div>
-       <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary" id="bkgo">${L('Continue', 'Continuar')}</button></div>`,
-      (d) => {
-        d.querySelector('#bkgo').onclick = async () => {
-          const mode = d.querySelector('input[name=bkmode]:checked')?.value || 'replace';
-          await putReceipts(p.receipts);
-          Store.checkpoint();
-          const tomb = Store.S.tomb;
-          if (mode === 'merge') {
-            const { merged, stats } = mergeStates(Store.S, p.data);
-            Store.S = normalizeState(merged);
-            if (tomb) Store.S.tomb = tomb;
-            closeModal();
-            Store.commit();
-            Store.toast(
-              L('Merged! Added {d} daily {dw} and {e} budget items.', '¡Combinado! Se añadieron {d} gastos diarios y {e} partidas.', {
-                d: stats.dailyAdded,
-                dw: pluralWord(stats.dailyAdded, 'entry'),
-                e: stats.expensesAdded + stats.incomesAdded,
-              }),
-              true
-            );
-          } else {
-            Store.S = normalizeState(JSON.parse(JSON.stringify(p.data)));
-            if (tomb) Store.S.tomb = tomb;
-            setLocale(Store.S.settings);
-            closeModal();
-            Store.commit();
-            Store.toast(L('Backup opened.', 'Copia abierta.'), true);
-          }
-        };
-      }
-    );
+    if (isEncryptedBackup(p)) {
+      promptDecryptBackup(p, defaultMode);
+    } else {
+      showOpenBackupChoice(p, defaultMode);
+    }
   };
   inp.click();
 }
