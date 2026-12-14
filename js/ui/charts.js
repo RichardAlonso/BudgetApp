@@ -1,12 +1,14 @@
-/* Interactive charts: Cash Flow SVG touch/pointer scrubber, Money Bar inspector, Reports selector */
+/* Interactive charts: Cash Flow SVG touch/pointer scrubber, Money Bar inspector, Reports selector, Cash-Flow Sankey */
 import { esc, fm, fmCompact, getLang, kp, L, mShort, r2, sDate, tc } from '../i18n.js';
-import { cashflow, cfStart } from '../math.js';
+import { cashflow, cfStart, sankeyData } from '../math.js';
 import { Store } from '../storage.js';
 
 let cfRO = null;
+let skRO = null;
 
 export function disconnectCharts() {
   if (cfRO) { cfRO.disconnect(); cfRO = null; }
+  if (skRO) { skRO.disconnect(); skRO = null; }
 }
 
 /* Interactive Cash Flow SVG with hover/touch day scrubbing */
@@ -164,4 +166,207 @@ export function wireReportsChart(root) {
     b.onpointerenter = (e) => { if (e.pointerType === 'mouse') show(b); };
   });
   show(cols[cols.length - 1]);
+}
+
+/* Interactive zero-dependency SVG Cash-Flow Sankey chart (Income sources -> Budget -> Categories & Surplus) */
+export function drawSankey(root) {
+  const svg = root.querySelector('#sankeySvg');
+  const readout = root.querySelector('#sankeyReadout');
+  const dlBtn = root.querySelector('#sankeyDl');
+  if (!svg) return;
+
+  const ks = (svg.dataset.months || Store.cur).split(',').filter(Boolean);
+  const data = sankeyData(Store.S, ks, Store.memo);
+  if (!(data.totalFlow > 0) || !data.sources.length || !data.targets.length) return;
+
+  let activeId = null;
+
+  const trim = (str, max) => (str.length > max ? str.slice(0, max - 1) + '…' : str);
+  const pctOf = (v) => (data.totalFlow > 0 ? Math.round((v / data.totalFlow) * 100) : 0);
+
+  const setReadout = (item) => {
+    if (!readout) return;
+    if (!item) {
+      readout.innerHTML = `<span class="mute">${L('Hover or tap any flow to see exact totals.', 'Pasa o toca cualquier flujo para ver los totales exactos.')}</span><span>${L('Total flow', 'Flujo total')}: <b class="mv">${fm(data.totalFlow)}</b></span>`;
+      return;
+    }
+    const label = item.cat ? tc(item.cat) : item.label;
+    readout.innerHTML = `<span><b>${esc(label)}</b></span><span><b class="mv">${fm(item.value)}</b> <span class="mute">(${pctOf(item.value)}% ${L('of total flow', 'del flujo total')})</span></span>`;
+  };
+
+  const ribbon = (x0, y0a, y0b, x1, y1a, y1b) => {
+    const mx = (x0 + x1) / 2;
+    return `M${x0},${y0a} C${mx},${y0a} ${mx},${y1a} ${x1},${y1a} L${x1},${y1b} C${mx},${y1b} ${mx},${y0b} ${x0},${y0b} Z`;
+  };
+
+  const renderSvg = () => {
+    const W = Math.max(320, Math.round(svg.clientWidth || 720));
+    const narrow = W < 540;
+    const nodeW = narrow ? 10 : 12;
+    const padT = 20;
+    const padB = 20;
+    const gutterL = narrow ? 98 : 168;
+    const gutterR = narrow ? 110 : 186;
+    const gap = 8;
+    const minLabelGap = narrow ? 28 : 32;
+
+    const maxRows = Math.max(data.sources.length, data.targets.length);
+    const H = Math.max(240, maxRows * (minLabelGap + 6) + padT + padB);
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.style.height = `${H}px`;
+
+    const availL = H - padT - padB - gap * Math.max(0, data.sources.length - 1);
+    const availR = H - padT - padB - gap * Math.max(0, data.targets.length - 1);
+    const hubH = Math.min(availL, availR);
+    const hubY = padT + (H - padT - padB - hubH) / 2;
+
+    const xL = gutterL;
+    const xC = Math.round(gutterL + (W - gutterL - gutterR - nodeW) / 2);
+    const xR = W - gutterR - nodeW;
+
+    const scaleC = hubH / data.totalFlow;
+
+    const layoutCol = (items, avail) => {
+      const minH = 4;
+      const extra = Math.max(0, avail - minH * items.length);
+      let y = padT;
+      let cy = hubY;
+      return items.map((item) => {
+        const h = minH + (item.value / data.totalFlow) * extra;
+        const ch = item.value * scaleC;
+        const node = { ...item, y, h, mid: y + h / 2, cy0: cy, cy1: cy + ch };
+        y += h + gap;
+        cy += ch;
+        return node;
+      });
+    };
+
+    const placeLabels = (nodes, minGap, minY, maxY) => {
+      const ys = nodes.map((n) => n.mid);
+      for (let i = 1; i < ys.length; i++) {
+        if (ys[i] < ys[i - 1] + minGap) ys[i] = ys[i - 1] + minGap;
+      }
+      if (ys.length && ys[ys.length - 1] > maxY) {
+        ys[ys.length - 1] = maxY;
+        for (let i = ys.length - 2; i >= 0; i--) {
+          if (ys[i] > ys[i + 1] - minGap) ys[i] = ys[i + 1] - minGap;
+        }
+      }
+      if (ys.length && ys[0] < minY) {
+        ys[0] = minY;
+        for (let i = 1; i < ys.length; i++) {
+          if (ys[i] < ys[i - 1] + minGap) ys[i] = ys[i - 1] + minGap;
+        }
+      }
+      return ys;
+    };
+
+    const srcNodes = layoutCol(data.sources, availL);
+    const tgtNodes = layoutCol(data.targets, availR);
+    const srcLabelY = placeLabels(srcNodes, minLabelGap, padT + 8, H - padB - 14);
+    const tgtLabelY = placeLabels(tgtNodes, minLabelGap, padT + 8, H - padB - 14);
+
+    const maxCh = narrow ? 13 : 20;
+    const fs = narrow ? 11 : 12.5;
+    const fsSub = narrow ? 10 : 11;
+
+    const pathsL = srcNodes.map((n) => {
+      const dim = activeId && activeId !== `s:${n.id}`;
+      return `<path class="sk-flow" data-sk="s:${esc(n.id)}" d="${ribbon(xL + nodeW, n.y, n.y + n.h, xC, n.cy0, n.cy1)}" fill="${esc(n.color)}" fill-opacity="${dim ? '0.12' : activeId === `s:${n.id}` ? '0.68' : '0.32'}"/>`;
+    }).join('');
+
+    const pathsR = tgtNodes.map((n) => {
+      const dim = activeId && activeId !== `t:${n.id}`;
+      return `<path class="sk-flow" data-sk="t:${esc(n.id)}" d="${ribbon(xC + nodeW, n.cy0, n.cy1, xR, n.y, n.y + n.h)}" fill="${esc(n.color)}" fill-opacity="${dim ? '0.12' : activeId === `t:${n.id}` ? '0.72' : '0.36'}"/>`;
+    }).join('');
+
+    const rectsL = srcNodes.map((n, i) => {
+      const ly = srcLabelY[i];
+      const lead = Math.abs(ly - n.mid) > 4
+        ? `<line x1="${xL - 1}" y1="${n.mid}" x2="${xL - 8}" y2="${ly}" stroke="${esc(n.color)}" stroke-opacity="0.45" stroke-width="1"/>`
+        : '';
+      return `<g class="sk-node" data-sk="s:${esc(n.id)}">
+        <rect x="${xL}" y="${n.y}" width="${nodeW}" height="${n.h}" rx="3" fill="${esc(n.color)}"/>
+        ${lead}
+        <text x="${xL - 10}" y="${ly - 1}" text-anchor="end" font-size="${fs}" font-weight="600" fill="var(--ink)">${esc(trim(n.label, maxCh))}</text>
+        <text class="mv-svg" x="${xL - 10}" y="${ly + 12}" text-anchor="end" font-size="${fsSub}" fill="var(--mute)">${fmCompact(n.value)} · ${pctOf(n.value)}%</text>
+      </g>`;
+    }).join('');
+
+    const rectsR = tgtNodes.map((n, i) => {
+      const ly = tgtLabelY[i];
+      const lbl = n.cat ? tc(n.cat) : n.label;
+      const lead = Math.abs(ly - n.mid) > 4
+        ? `<line x1="${xR + nodeW + 1}" y1="${n.mid}" x2="${xR + nodeW + 8}" y2="${ly}" stroke="${esc(n.color)}" stroke-opacity="0.45" stroke-width="1"/>`
+        : '';
+      return `<g class="sk-node" data-sk="t:${esc(n.id)}">
+        <rect x="${xR}" y="${n.y}" width="${nodeW}" height="${n.h}" rx="3" fill="${esc(n.color)}"/>
+        ${lead}
+        <text x="${xR + nodeW + 10}" y="${ly - 1}" text-anchor="start" font-size="${fs}" font-weight="600" fill="var(--ink)">${esc(trim(lbl, maxCh))}</text>
+        <text class="mv-svg" x="${xR + nodeW + 10}" y="${ly + 12}" text-anchor="start" font-size="${fsSub}" fill="var(--mute)">${fmCompact(n.value)} · ${pctOf(n.value)}%</text>
+      </g>`;
+    }).join('');
+
+    const hub = `<rect x="${xC}" y="${hubY}" width="${nodeW}" height="${hubH}" rx="3" fill="var(--acc)"/>`;
+
+    svg.innerHTML = `${pathsL}${pathsR}${hub}${rectsL}${rectsR}`;
+
+    const lookup = new Map([
+      ...srcNodes.map((n) => [`s:${n.id}`, n]),
+      ...tgtNodes.map((n) => [`t:${n.id}`, n]),
+    ]);
+
+    svg.querySelectorAll('[data-sk]').forEach((el) => {
+      el.onpointerenter = (e) => {
+        if (e.pointerType !== 'mouse') return;
+        activeId = el.dataset.sk;
+        renderSvg();
+        setReadout(lookup.get(activeId));
+      };
+      el.onclick = () => {
+        activeId = activeId === el.dataset.sk ? null : el.dataset.sk;
+        renderSvg();
+        setReadout(activeId ? lookup.get(activeId) : null);
+      };
+    });
+  };
+
+  svg.onpointerleave = () => {
+    if (activeId) { activeId = null; renderSvg(); setReadout(null); }
+  };
+
+  if (dlBtn) {
+    dlBtn.onclick = () => {
+      const cs = getComputedStyle(document.documentElement);
+      const bg = cs.getPropertyValue('--bg').trim() || '#ffffff';
+      const ink = cs.getPropertyValue('--ink').trim() || '#14161a';
+      const mute = cs.getPropertyValue('--mute').trim() || '#596168';
+      const acc = cs.getPropertyValue('--acc').trim() || '#0b5d63';
+      const clone = svg.cloneNode(true);
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      const vb = (clone.getAttribute('viewBox') || '0 0 720 260').split(' ');
+      const bgRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      bgRect.setAttribute('width', vb[2]);
+      bgRect.setAttribute('height', vb[3]);
+      bgRect.setAttribute('fill', bg);
+      clone.insertBefore(bgRect, clone.firstChild);
+      let raw = new XMLSerializer().serializeToString(clone);
+      raw = raw.replace(/var\(--ink\)/g, ink).replace(/var\(--mute\)/g, mute).replace(/var\(--acc\)/g, acc).replace(/var\(--bg\)/g, bg);
+      const blob = new Blob([raw], { type: 'image/svg+xml;charset=utf-8' });
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = u;
+      a.download = `budget-flow-${Store.cur}.svg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 4000);
+      Store.toast(L('Saved {name}', 'Guardado {name}', { name: `budget-flow-${Store.cur}.svg` }));
+    };
+  }
+
+  skRO = new ResizeObserver(renderSvg);
+  skRO.observe(svg);
+  renderSvg();
+  setReadout(null);
 }

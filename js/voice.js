@@ -4,8 +4,8 @@ import { guessDailyCategory } from './csv.js';
 import { getLang, r2 } from './i18n.js';
 import { dcDef, dcName } from './math.js';
 
-const CURRENCY_WORDS_RE = /\b(dollars?|bucks?|usd|euros?|eur|rubles?|rub|pounds?|gbp|pesos?|mxn|reais|reals?|brl|dólares?|долларов|доллара|доллар|рублей|рубля|рубль|руб|евро|фунтов)\b/gi;
-const FILLER_RE = /\b(spent|paid|for|on|at|gast[eé]|pagu[eé]|en|por|para|потратил[а]?|заплатил[а]?|на|за|dépensé|payé|pour|gastei|paguei|com)\b/gi;
+const CURRENCY_WORDS_RE = /(?<![\p{L}\p{N}_])(dollars?|bucks?|usd|euros?|eur|rubles?|rub|pounds?|gbp|pesos?|mxn|reais|reals?|brl|dólares?|долларов|доллара|доллар|рублей|рубля|рубль|руб|евро|фунтов)(?![\p{L}\p{N}_])/giu;
+const FILLER_RE = /(?<![\p{L}\p{N}_])(spent|paid|for|on|at|gast[eé]|pagu[eé]|en|por|para|потратил[аи]?|заплатил[аи]?|на|за|dépensé|payé|pour|gastei|paguei|com)(?![\p{L}\p{N}_])/giu;
 
 /* Parses a spoken phrase like "14.50 coffee Starbucks", "Starbucks 6,50", or "кофе 350 старбакс"
    into { amt, cat, note }. Works cleanly across EN, ES, RU, FR, PT. */

@@ -14,16 +14,24 @@ export const dcOf = (S, id) => S.settings.dcats.find((d) => d.id === id) || S.se
 export const dcName = (dc, lang = 'en') => (dc ? (dc.name || (dcDef(dc.id) ? (dcDef(dc.id)[lang] || dcDef(dc.id).en) : dc.id)) : L('Other', 'Otros'));
 export const isOccurrencePaid = (e, dateStr) => !!e && (!!e.paid || (Array.isArray(e.paidDates) && !!dateStr && e.paidDates.includes(dateStr)));
 
+const HEX_COLOR_RE = /^#[0-9a-f]{3,8}$/i;
+
 export function catColor(S, c) {
-  if (S.settings.catColors && S.settings.catColors[c]) return S.settings.catColors[c];
+  const custom = S.settings.catColors && S.settings.catColors[c];
+  if (typeof custom === 'string' && HEX_COLOR_RE.test(custom)) return custom;
   const i = S.settings.categories.indexOf(c);
   return CAT_COL[(i < 0 ? 5 : i) % CAT_COL.length];
 }
 
+export const signedAmt = (x) => (x && x.refund ? -Math.abs(+x.amt || 0) : (+x.amt || 0));
+
 /* Safe recursive-descent arithmetic expression parser (supports +, -, *, /, parentheses, decimals).
    Returns { ok: true, value, isExpr } or { ok: false, value: null, isExpr } */
 export function evalAmountExpr(raw) {
-  const str = String(raw ?? '').trim().replace(/[$€\s]/g, '');
+  const str = String(raw ?? '')
+    .trim()
+    .replace(/(?:MX|CA|US|CO|AR|R)\$/gi, '')
+    .replace(/[$€₽£₴\u00A0\s]/g, '');
   if (!str) return { ok: false, value: null, isExpr: false };
   // Normalize comma decimal if no dot is present and comma looks like decimal (e.g. "12,50")
   const norm = /^\d+,\d{1,2}$/.test(str) ? str.replace(',', '.') : str.replace(/,/g, '');
@@ -82,7 +90,7 @@ export function evalAmountExpr(raw) {
   }
 }
 
-export const logSum = (e) => r2((e.log || []).reduce((s, x) => s + (+x.amt || 0), 0));
+export const logSum = (e) => r2((e.log || []).reduce((s, x) => s + signedAmt(x), 0));
 
 export function linkSid(S, k, catId) {
   const dc = dcOf(S, catId);
@@ -96,7 +104,7 @@ export function dailyMap(S, k, memo = {}) {
   if (mkKey in memo) return memo[mkKey];
   const o = { bySid: {}, byCat: {}, byDay: {}, loose: 0, looseN: 0, total: 0, n: 0 };
   for (const x of getMonth(S, k).daily || []) {
-    const a = +x.amt || 0;
+    const a = signedAmt(x);
     const sid = linkSid(S, k, x.cat);
     o.total += a;
     o.n++;
@@ -114,10 +122,12 @@ export function dailyMap(S, k, memo = {}) {
     const d = o.byDay[x.date] || (o.byDay[x.date] = { sum: 0, n: 0, cats: {}, items: [] });
     d.sum += a;
     d.n++;
-    d.cats[x.cat] = (d.cats[x.cat] || 0) + a;
+    d.cats[x.cat] = r2((d.cats[x.cat] || 0) + a);
     d.items.push(x);
   }
   for (const v of Object.values(o.bySid)) v.sum = r2(v.sum);
+  for (const v of Object.values(o.byCat)) v.sum = r2(v.sum);
+  for (const v of Object.values(o.byDay)) v.sum = r2(v.sum);
   o.loose = r2(o.loose);
   o.total = r2(o.total);
   return (memo[mkKey] = o);
@@ -631,7 +641,8 @@ export function cashflow(S, k, start, memo = {}) {
 
   for (const x of m.daily || []) {
     const dc = dcOf(S, x.cat);
-    ev.push({ t: inM(pd(x.date)), name: `${dc.emoji} ${x.note || dcName(dc, lang)}`, amt: -(+x.amt || 0), kind: 'out' });
+    const a = signedAmt(x);
+    ev.push({ t: inM(pd(x.date)), name: `${dc.emoji} ${x.note || dcName(dc, lang)}`, amt: r2(-a), kind: a < 0 ? 'in' : 'out' });
   }
 
   for (const it of T.its) {
@@ -641,11 +652,15 @@ export function cashflow(S, k, start, memo = {}) {
       if (it.plan > 0) onPcs(it, it.plan, L('To fund: {name}', 'Al fondo: {name}', { name: e.name }));
       continue;
     }
+    const hasLog = nEntries(S, e, k, memo);
     const amt = it.act ?? (it.covered ? planned(S, e, k, memo) : it.plan);
-    if (!(amt > 0)) continue;
+    if (!(amt > 0) && !hasLog) continue;
     const d = it.dates.filter((x) => x != null);
-    if (nEntries(S, e, k, memo)) {
-      for (const x of e.log || []) ev.push({ t: inM(pd(x.date)), name: e.name + (x.note ? ' · ' + x.note : ''), amt: -x.amt, kind: 'out' });
+    if (hasLog) {
+      for (const x of e.log || []) {
+        const a = signedAmt(x);
+        ev.push({ t: inM(pd(x.date)), name: e.name + (x.note ? ' · ' + x.note : ''), amt: r2(-a), kind: a < 0 ? 'in' : 'out' });
+      }
       const rest = r2(it.plan - (actv(S, e, k, memo) || 0));
       if (rest > 0.004) onPcs(it, rest, L('{name} (still to spend)', '{name} (por gastar)', { name: e.name }));
       continue;
@@ -762,9 +777,39 @@ export function safeToSpend(S, k, now = getToday(), memo = {}, cfMemo = {}) {
   if (st != null) {
     const C = cashflow(S, k, st.v, memo);
     const windowDays = C.days.filter((d) => d.t >= refT && d.t <= horizonT);
-    const minBal = windowDays.length
+    let minBal = windowDays.length
       ? Math.min(...windowDays.map((d) => d.end))
       : C.end;
+
+    // Cross-month protection: if next payday lands in next month, also protect bills due before it
+    if (nextPay && nextPay.t > lastDayT) {
+      if (hasData(S.months[nextMonthKey])) {
+        const Cnext = cashflow(S, nextMonthKey, C.end, memo);
+        for (const d of Cnext.days) {
+          if (d.t < nextPay.t) minBal = Math.min(minBal, d.end);
+        }
+      } else {
+        const earlyBills = [];
+        for (const e of T.m.expenses || []) {
+          if (!e.recurring || e.freq === 'one_time' || e.freq === 'every_n_months') continue;
+          const dts = expDates(e, nextMonthKey).filter((t) => t != null && t < nextPay.t);
+          if (!dts.length) continue;
+          const per = ['twice_monthly', 'biweekly', 'weekly'].includes(e.freq)
+            ? (+e.amount || 0)
+            : planned(S, e, nextMonthKey, memo) / Math.max(1, expDates(e, nextMonthKey).filter((t) => t != null).length);
+          for (const t of dts) earlyBills.push({ t, amt: r2(per) });
+        }
+        if (earlyBills.length) {
+          earlyBills.sort((a, b) => a.t - b.t);
+          let bal = C.end;
+          for (const b of earlyBills) {
+            bal = r2(bal - b.amt);
+            minBal = Math.min(minBal, bal);
+          }
+        }
+      }
+    }
+
     const todayBal = (C.days.find((d) => d.t === refT) || C.days[0])?.end ?? st.v;
     const safeTotal = r2(minBal);
     return {
@@ -875,27 +920,27 @@ export function needsWantsSplit(S, ks, memo = {}) {
     income += T.income;
     for (const it of T.its) {
       const v = it.act ?? it.plan;
-      if (!(v > 0)) continue;
+      if (Math.abs(v) < 0.004) continue;
       const b = catBucket(S, it.e.cat);
       if (b === 'need') need += v;
       else if (b === 'save') save += v;
       else want += v;
     }
-    // Attribute unbudgeted (loose) daily entries by daily category bucket
+    // Attribute unbudgeted (loose) daily entries by daily category bucket (refunds reduce net spend)
     const m = T.m;
     for (const x of m.daily || []) {
       if (linkSid(S, k, x.cat)) continue;
-      const v = +x.amt || 0;
-      if (!(v > 0)) continue;
+      const v = signedAmt(x);
+      if (Math.abs(v) < 0.004) continue;
       const b = DCAT_BUCKETS[x.cat] || 'want';
       if (b === 'need') need += v;
       else want += v;
     }
   }
 
-  need = r2(need);
-  want = r2(want);
-  save = r2(save);
+  need = r2(Math.max(0, need));
+  want = r2(Math.max(0, want));
+  save = r2(Math.max(0, save));
   const total = r2(need + want + save);
   const base = total > 0 ? total : 1;
   return {
@@ -959,7 +1004,7 @@ export function subscriptionRadar(S, k, now = getToday(), memo = {}) {
   };
 }
 
-/* Multi-Account & Net Worth summary (with Credit Card Float detection) */
+/* Multi-Account & Net Worth summary (with Credit Card Float detection & Loan/Debt accounts) */
 export function netWorthSummary(S, k = null, memo = {}) {
   const accounts = S.settings?.accounts || [];
   let assets = 0;
@@ -969,14 +1014,16 @@ export function netWorthSummary(S, k = null, memo = {}) {
   let cash = 0;
   let investments = 0;
   let credit = 0;
+  let loans = 0;
 
   for (const a of accounts) {
     const bal = r2(+a.balance || 0);
     const meta = ACCOUNT_TYPES.find((t) => t.id === a.type);
-    if (meta?.liability || a.type === 'credit') {
+    if (meta?.liability || a.type === 'credit' || a.type === 'loan') {
       const owed = Math.abs(bal);
       liabilities += owed;
-      credit += owed;
+      if (a.type === 'credit') credit += owed;
+      else loans += owed;
     } else {
       assets += bal;
       if (a.type === 'checking') checking += bal;
@@ -986,7 +1033,7 @@ export function netWorthSummary(S, k = null, memo = {}) {
     }
   }
 
-  // Also include tracked non-credit-card debts from current month if requested & not duplicated
+  // Also summarize tracked debts from Forecast -> Debts (exposed separately to avoid double-counting)
   let trackedDebts = 0;
   if (k) {
     const m = getMonth(S, k);
@@ -1008,9 +1055,11 @@ export function netWorthSummary(S, k = null, memo = {}) {
     cash: r2(cash),
     investments: r2(investments),
     credit: r2(credit),
+    loans: r2(loans),
     liquidCash,
     creditFloatRisk,
     trackedDebts: r2(trackedDebts),
+    netWithTrackedDebts: r2(assets - liabilities - trackedDebts),
   };
 }
 
@@ -1026,7 +1075,6 @@ export function snapshotNetWorth(S, k = getCurrentMonthKey()) {
   };
 }
 
-
 /* Daily logging streak: consecutive days (ending today, or yesterday if nothing is logged yet today)
    with at least one Daily entry. Returns { days, today } where today says whether today is already logged. */
 export function loggingStreak(S, now = getToday()) {
@@ -1038,4 +1086,95 @@ export function loggingStreak(S, now = getToday()) {
   let days = 0;
   while (logged.has(ds(t))) { days++; t -= DAY; }
   return { days, today };
+}
+
+/* ---------- v3.4 Pure Intelligence Helpers ---------- */
+
+/* Current-month time pace (percentage of month elapsed) for Spending Pace markers on progress bars */
+export function monthPace(k, now = getToday()) {
+  if (k !== getCurrentMonthKey(now)) return null;
+  const [y, m] = kp(k);
+  const totalDays = dim(y, m);
+  const day = Math.min(totalDays, Math.max(1, now.getDate()));
+  return { day, totalDays, pct: Math.round((day / totalDays) * 100), isNow: true };
+}
+
+/* Aggregates past Daily notes into ranked merchant suggestions for instant autocomplete & auto-categorization */
+export function suggestMerchants(S, limit = 30) {
+  const map = new Map();
+  for (const m of Object.values(S?.months || {})) {
+    for (const x of m.daily || []) {
+      const note = String(x?.note || '').trim();
+      if (note.length < 2) continue;
+      const key = note.toLowerCase();
+      let rec = map.get(key);
+      if (!rec) {
+        rec = { note, count: 0, lastDate: '', lastAmt: 0, cats: {} };
+        map.set(key, rec);
+      }
+      rec.count++;
+      if (!x.refund && (+x.amt || 0) > 0 && (!rec.lastDate || (x.date || '') >= rec.lastDate)) {
+        rec.lastDate = x.date || '';
+        rec.lastAmt = r2(x.amt);
+        rec.note = note;
+      }
+      if (x.cat) rec.cats[x.cat] = (rec.cats[x.cat] || 0) + 1;
+    }
+  }
+  const out = [...map.values()].map((r) => {
+    const topCat = Object.entries(r.cats).sort((a, b) => b[1] - a[1])[0]?.[0] || 'other';
+    return { note: r.note, cat: topCat, amt: r.lastAmt, count: r.count, lastDate: r.lastDate };
+  });
+  out.sort((a, b) => b.count - a.count || b.lastDate.localeCompare(a.lastDate));
+  return out.slice(0, limit);
+}
+
+/* Builds normalized 3-column flow data (Income sources -> Budget -> Categories & Leftover) for the SVG Sankey chart */
+export function sankeyData(S, ks, memo = {}) {
+  const months = Array.isArray(ks) ? ks : [ks];
+  const incMap = new Map();
+  const catMap = new Map();
+  let totalIncome = 0;
+  let totalSpent = 0;
+
+  for (const k of months) {
+    const T = totals(S, k, memo);
+    for (const p of T.pcs) {
+      if (!(p.amount > 0)) continue;
+      const name = p.carry ? L('Carryover', 'Arrastre') : (p.inc?.name || L('Income', 'Ingreso'));
+      const key = p.carry ? '__carry' : (p.inc?.sid || name);
+      const cur = incMap.get(key) || { id: key, label: name, value: 0, color: '#0b5d63' };
+      cur.value = r2(cur.value + p.amount);
+      incMap.set(key, cur);
+      totalIncome = r2(totalIncome + p.amount);
+    }
+    for (const it of T.its) {
+      const v = it.act ?? it.plan;
+      if (!(v > 0.004)) continue;
+      const c = it.e.cat;
+      const cur = catMap.get(c) || { id: c, cat: c, label: c, value: 0, color: catColor(S, c) };
+      cur.value = r2(cur.value + v);
+      catMap.set(c, cur);
+      totalSpent = r2(totalSpent + v);
+    }
+    if (T.loose > 0.004) {
+      const cur = catMap.get('__daily') || { id: '__daily', cat: '__daily', label: L('Unbudgeted daily', 'Diario sin partida'), value: 0, color: '#7d8790' };
+      cur.value = r2(cur.value + T.loose);
+      catMap.set('__daily', cur);
+      totalSpent = r2(totalSpent + T.loose);
+    }
+  }
+
+  const sources = [...incMap.values()].filter((x) => x.value > 0.004).sort((a, b) => b.value - a.value);
+  const targets = [...catMap.values()].filter((x) => x.value > 0.004).sort((a, b) => b.value - a.value);
+  const surplus = r2(totalIncome - totalSpent);
+
+  if (surplus > 0.004) {
+    targets.push({ id: '__leftover', cat: null, label: L('Unspent / Surplus', 'Sobrante'), value: surplus, color: '#2f8f83', isSurplus: true });
+  } else if (surplus < -0.004) {
+    sources.push({ id: '__deficit', label: L('Over income / Savings', 'Sobre ingresos'), value: r2(-surplus), color: '#a3242f', isDeficit: true });
+  }
+
+  const totalFlow = r2(Math.max(totalIncome, totalSpent));
+  return { sources, targets, totalIncome, totalSpent, surplus, totalFlow };
 }

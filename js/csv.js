@@ -1,7 +1,7 @@
 /* Pure CSV import/export with European semicolon delimiter & DD/MM/YYYY auto-detection */
 import { EXP_KEYS, INC_KEYS } from './constants.js';
 import { r2, uid } from './i18n.js';
-import { blankMonth, dcName, dcOf, hasAny } from './math.js';
+import { blankMonth, dcName, dcOf, hasAny, signedAmt } from './math.js';
 
 export const COLS = [
   'record', 'month', 'id', 'name', 'category', 'frequency', 'amount', 'day1', 'day2', 'date',
@@ -54,10 +54,10 @@ export function toCSV(S, keys) {
       also_categories: (e.tags || []).join(' | '), notes: e.notes,
     }));
     m.expenses.forEach((e) => (e.log || []).forEach((x) => row({
-      record: 'spend', month: k, id: e.sid, spend_date: x.date, value: x.amt, notes: x.note,
+      record: 'spend', month: k, id: e.sid, spend_date: x.date, value: signedAmt(x), notes: x.note,
     })));
     (m.daily || []).forEach((x) => row({
-      record: 'daily', month: k, id: x.cat, name: dcName(dcOf(S, x.cat), lang), spend_date: x.date, value: x.amt, notes: x.note,
+      record: 'daily', month: k, id: x.cat, name: dcName(dcOf(S, x.cat), lang), spend_date: x.date, value: signedAmt(x), notes: x.note,
     }));
     if (m.startBal != null) row({ record: 'start_balance', month: k, start_balance: m.startBal });
     for (const key in m.over) row({ record: 'paycheck_override', month: k, paycheck: key, value: m.over[key] });
@@ -183,7 +183,7 @@ export function fromCSV(text, { lang = 'en' } = {}) {
   const g = (r, n) => { const i = h.indexOf(n); return i < 0 ? '' : String(r[i] ?? '').trim(); };
   const txt = (v) => (v.startsWith("'") && /^'[=+\-@]/.test(v) ? v.slice(1) : v);
   const num = (v) => {
-    v = v.replace(/[$€\s]/g, '');
+    v = v.replace(/(?:MX|CA|US|CO|AR|R)\$/gi, '').replace(/[$€₽£₴\u00A0\s]/g, '');
     // European decimal comma (e.g. "1234,56" or "1.234,56") when semicolon-delimited
     if (delim === ';' && /,\d{1,2}$/.test(v)) v = v.replace(/\./g, '').replace(',', '.');
     else v = v.replace(/,/g, '');
@@ -267,14 +267,18 @@ export function fromCSV(text, { lang = 'en' } = {}) {
       const v = num(g(r, 'value'));
       const e = m.expenses.find((x) => x.sid === g(r, 'id'));
       if (v != null && e) {
-        e.log.push({ id: uid(), date: normDate(g(r, 'spend_date'), dmy), amt: v, note: txt(g(r, 'notes')) });
+        const entry = { id: uid(), date: normDate(g(r, 'spend_date'), dmy), amt: r2(Math.abs(v)), note: txt(g(r, 'notes')) };
+        if (v < 0) entry.refund = true;
+        e.log.push(entry);
         e.actual = null;
       }
     } else if (rec === 'daily') {
       const v = num(g(r, 'value'));
       const d = normDate(g(r, 'spend_date'), dmy);
       if (v != null && d) {
-        m.daily.push({ id: uid(), date: d, amt: v, cat: g(r, 'id') || 'other', note: txt(g(r, 'notes')) });
+        const entry = { id: uid(), date: d, amt: r2(Math.abs(v)), cat: g(r, 'id') || 'other', note: txt(g(r, 'notes')) };
+        if (v < 0) entry.refund = true;
+        m.daily.push(entry);
         n++;
       }
     } else if (rec === 'start_balance') {

@@ -2,14 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  blankMonth, calcStartBalFromToday, cashflow, cashGapRescue, daysSinceLastDaily, debtPlan, debtStart,
-  evalAmountExpr, extraChecks, fund, fundStart, goalProgress, needsWantsSplit, netWorthSummary,
-  occ, payoff, planned, safeToSpend, subscriptionRadar, suggestCore, totals,
+  blankMonth, calcStartBalFromToday, cashflow, cashGapRescue, catColor, dailyMap, daysSinceLastDaily, debtPlan,
+  debtStart, evalAmountExpr, extraChecks, fund, fundStart, goalProgress, logSum, monthPace, needsWantsSplit,
+  netWorthSummary, occ, payoff, planned, safeToSpend, sankeyData, subscriptionRadar, suggestCore, suggestMerchants,
+  totals,
 } from '../js/math.js';
+import { decryptBackup, encryptBackup, isEncryptedBackup } from '../js/crypto.js';
 import { detectDelimiter, fromCSV, isPlannerCSV, normDate, parseBankCSV, toCSV } from '../js/csv.js';
 import { buildBillsICS } from '../js/ics.js';
 import { buildFeedbackPayload, flushFeedbackQueue, submitFeedback } from '../js/feedback.js';
 import { mergeStates } from '../js/merge.js';
+import { normalizeState } from '../js/storage.js';
 import { parseVoiceExpense } from '../js/voice.js';
 import { ds, fmCompact, setLocale } from '../js/i18n.js';
 import { DEF_CATS, DCAT_DEF } from '../js/constants.js';
@@ -433,6 +436,185 @@ test('feedback module: builds clean payloads, posts to endpoint, and queues/flus
   assert.equal(sentBodies[0].body.message, 'Add dark OLED mode');
   assert.equal(mem.size, 0, 'Queue cleared after successful flush');
 });
+
+test('v3.4 security: normalizeState() and catColor() reject non-hex CSS/HTML injection payloads', () => {
+  const dirty = normalizeState({
+    settings: {
+      catColors: { Fixed: '#123456', Bad: 'red" onmouseover="alert(1)' },
+      dcats: [{ id: 'coffee', emoji: '☕', color: 'url(javascript:alert(1))' }],
+    },
+  });
+  assert.equal(dirty.settings.catColors.Fixed, '#123456');
+  assert.equal(dirty.settings.catColors.Bad, undefined);
+  assert.equal(dirty.settings.dcats[0].color, '#7d8790');
+
+  // Defense-in-depth directly inside catColor() even if state wasn't normalized
+  const raw = baseState();
+  raw.settings.catColors.Fixed = 'red"><img src=x>';
+  assert.match(catColor(raw, 'Fixed'), /^#[0-9a-f]{6}$/i);
+});
+
+test('v3.4 voice & math: strips Cyrillic/accented filler & currency words and evaluates multi-currency expressions', () => {
+  const S = baseState();
+  const ru = parseVoiceExpense('потратил 350 рублей на кофе старбакс', S, 'ru');
+  assert.equal(ru.amt, 350);
+  assert.equal(ru.cat, 'coffee');
+  assert.equal(ru.note.toLowerCase(), 'кофе старбакс');
+
+  const es = parseVoiceExpense('gasté 12 dólares en café', S, 'es');
+  assert.equal(es.amt, 12);
+  assert.equal(es.cat, 'coffee');
+  assert.equal(es.note.toLowerCase(), 'café');
+
+  const fr = parseVoiceExpense('dépensé 15 euros pour café', S, 'fr');
+  assert.equal(fr.amt, 15);
+  assert.equal(fr.cat, 'coffee');
+  assert.equal(fr.note.toLowerCase(), 'café');
+
+  assert.deepEqual(evalAmountExpr('₽1250 + 250'), { ok: true, value: 1500, isExpr: true });
+  assert.deepEqual(evalAmountExpr('£48.50 / 2'), { ok: true, value: 24.25, isExpr: true });
+  assert.deepEqual(evalAmountExpr('MX$300 - 50'), { ok: true, value: 250, isExpr: true });
+  assert.deepEqual(evalAmountExpr('R$99.90'), { ok: true, value: 99.9, isExpr: false });
+});
+
+test('v3.4 safeToSpend(): protects early-next-month bills due before next month’s first paycheck', () => {
+  const S = baseState();
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    startBal: 2000,
+    incomes: [{ sid: 'i1', name: 'Job', amount: 2500, freq: 'monthly', day1: 5, recurring: true }],
+    expenses: [
+      { sid: 'rent', name: 'Rent', cat: 'Fixed', amount: 1500, freq: 'monthly', day1: 1, recurring: true, actual: 1500, paid: true, log: [] },
+    ],
+    daily: [],
+  };
+  // End of May balance: 2000 - 1500 (May 1) + 2500 (May 5) = 3000.
+  // On May 25, next payday is June 5, and recurring Rent ($1,500) is due June 1 -> safeTotal must be 3000 - 1500 = 1500!
+  const sts = safeToSpend(S, '2026-05', new Date(2026, 4, 25));
+  assert.equal(sts.source, 'cashflow');
+  assert.equal(ds(sts.nextPayDate), '2026-06-05');
+  assert.equal(sts.safeTotal, 1500);
+});
+
+test('v3.4 refunds: daily & log refunds reduce net spend, increase cashflow, and round-trip through CSV & merge', () => {
+  const S = baseState();
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    startBal: 1000,
+    incomes: [{ sid: 'i1', name: 'Job', amount: 2000, freq: 'monthly', day1: 1, recurring: true }],
+    expenses: [
+      {
+        sid: 'shop', name: 'Shopping', cat: 'Variable', amount: 200, freq: 'monthly', recurring: true, actual: null, paid: false,
+        log: [
+          { id: 'l1', date: '2026-05-03', amt: 120, note: 'Jacket' },
+          { id: 'l2', date: '2026-05-05', amt: 40, note: 'Return', refund: true },
+        ],
+      },
+    ],
+    daily: [
+      { id: 'd1', date: '2026-05-04', amt: 100, cat: 'eating', note: 'Group dinner' },
+      { id: 'd2', date: '2026-05-04', amt: 60, cat: 'eating', note: 'Group dinner', refund: true },
+    ],
+  };
+
+  assert.equal(logSum(S.months['2026-05'].expenses[0]), 80);
+  const D = dailyMap(S, '2026-05');
+  assert.equal(D.total, 40);
+  assert.equal(D.byCat.eating.sum, 40);
+
+  const cf = cashflow(S, '2026-05', 1000);
+  // 1000 + 2000 (May 1) - 120 (May 3) - 100 + 60 (May 4) + 40 (May 5) - 120 (remaining still-to-spend on May 1) = 2760
+  const may5Evs = cf.days.find((d) => d.d === 5).evs;
+  assert.ok(may5Evs.some((e) => e.amt === 40 && e.kind === 'in'), 'Refund log entry appears as cash inflow');
+
+  const sp = needsWantsSplit(S, ['2026-05']);
+  assert.equal(sp.want, 120); // 80 from Variable log + 40 net loose eating
+
+  // CSV round-trip preserves refund flag
+  const csv = toCSV(S, ['2026-05']);
+  const back = fromCSV(csv);
+  const refDaily = back.months['2026-05'].daily.find((x) => x.refund);
+  assert.ok(refDaily && refDaily.amt === 60);
+  const refLog = back.months['2026-05'].expenses[0].log.find((x) => x.refund);
+  assert.ok(refLog && refLog.amt === 40);
+
+  // Merge does not deduplicate a refund against a same-day same-amount expense
+  const local = baseState();
+  local.months['2026-05'] = { ...blankMonth(), daily: [{ id: 'a1', date: '2026-05-04', amt: 50, cat: 'shopping', note: 'Shoes' }] };
+  const partner = baseState();
+  partner.months['2026-05'] = { ...blankMonth(), daily: [{ id: 'a2', date: '2026-05-04', amt: 50, cat: 'shopping', note: 'Shoes', refund: true }] };
+  const { merged } = mergeStates(local, partner);
+  assert.equal(merged.months['2026-05'].daily.length, 2);
+});
+
+test('v3.4 pace, merchant autocomplete, Sankey flow, and Loan accounts in Net Worth', () => {
+  const pace = monthPace('2026-05', new Date(2026, 4, 15));
+  assert.deepEqual(pace, { day: 15, totalDays: 31, pct: 48, isNow: true });
+  assert.equal(monthPace('2026-04', new Date(2026, 4, 15)), null);
+
+  const S = baseState();
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    incomes: [
+      { sid: 'i1', name: 'Job', amount: 3000, freq: 'monthly', day1: 1, recurring: true },
+      { sid: 'i2', name: 'Freelance', amount: 500, freq: 'one_time', date: '2026-05-10' },
+    ],
+    expenses: [
+      { sid: 'e1', name: 'Rent', cat: 'Fixed', amount: 1500, freq: 'monthly', day1: 1, actual: 1500, log: [] },
+      { sid: 'e2', name: 'Car Loan', cat: 'Debt', amount: 300, freq: 'monthly', day1: 10, debtBal: 6000, debtApr: 5, debtAsOf: '2026-05', log: [] },
+    ],
+    daily: [
+      { id: 'd1', date: '2026-05-01', amt: 5.5, cat: 'coffee', note: 'Blue Bottle' },
+      { id: 'd2', date: '2026-05-05', amt: 6.25, cat: 'coffee', note: 'Blue Bottle' },
+      { id: 'd3', date: '2026-05-06', amt: 45, cat: 'groceries', note: 'Trader Joes' },
+    ],
+  };
+
+  const merch = suggestMerchants(S);
+  assert.equal(merch[0].note, 'Blue Bottle');
+  assert.equal(merch[0].cat, 'coffee');
+  assert.equal(merch[0].amt, 6.25);
+  assert.equal(merch[0].count, 2);
+
+  const sk = sankeyData(S, ['2026-05']);
+  assert.equal(sk.totalIncome, 3500);
+  assert.equal(sk.sources.length, 2);
+  assert.ok(sk.targets.some((t) => t.isSurplus && t.value > 0));
+
+  S.settings.accounts = [
+    { id: 'a1', name: 'Checking', type: 'checking', balance: 2000 },
+    { id: 'a2', name: 'Visa', type: 'credit', balance: 500 },
+    { id: 'a3', name: 'Auto loan', type: 'loan', balance: 4000 },
+  ];
+  const nw = netWorthSummary(S, '2026-05');
+  assert.equal(nw.credit, 500);
+  assert.equal(nw.loans, 4000);
+  assert.equal(nw.liabilities, 4500);
+  assert.equal(nw.creditFloatRisk, false, 'Loans should not trigger credit card float risk');
+  assert.equal(nw.trackedDebts, 6000);
+  assert.equal(nw.netWithTrackedDebts, -8500);
+});
+
+test('v3.4 crypto: encryptBackup() and decryptBackup() round-trip with AES-GCM-256 and reject wrong password', async () => {
+  const payload = {
+    app: 'monthly-budget-planner',
+    v: 3,
+    savedAt: Date.now(),
+    data: { settings: { name: 'Ana', currency: 'EUR' }, months: { '2026-05': blankMonth() } },
+    receipts: { r1: { type: 'image/jpeg', data: 'data:image/jpeg;base64,AAAA', at: 1 } },
+  };
+  const env = await encryptBackup(payload, 'correct-horse-battery');
+  assert.equal(isEncryptedBackup(env), true);
+  assert.equal(env.alg, 'AES-GCM-256');
+  assert.ok(!JSON.stringify(env).includes('Ana'), 'Ciphertext does not leak plaintext');
+
+  const decrypted = await decryptBackup(env, 'correct-horse-battery');
+  assert.deepEqual(decrypted.data.settings, payload.data.settings);
+  assert.equal(decrypted.receipts.r1.data, payload.receipts.r1.data);
+
+  await assert.rejects(() => decryptBackup(env, 'wrong-password'), /WRONG_PASSPHRASE/);
+});
+
 
 
 

@@ -2,7 +2,7 @@
 
 export const STORAGE_KEY = 'monthly-budget-planner-v1';
 export const DAY = 86400000;
-export const APP_VERSION = '3.3';
+export const APP_VERSION = '3.4';
 
 /* Deployed Google Apps Script Web App URL for saving user feedback into Google Sheets (see scripts/google-sheet-feedback.gs) */
 export const FEEDBACK_ENDPOINT = 'https://script.google.com/macros/s/AKfycbz_q7c9L0V3HJ4TNzgJrpOZIeVdKJHlhAkyxKk62sy3Is-elOIsMDnb-eJylwAw1l4oqQ/exec';
@@ -25,7 +25,17 @@ export const CURRENCIES = [
   { code: 'BRL', sym: 'R$', en: 'Brazilian real', es: 'Real' },
 ];
 
-export const CURRENCY_CODES = [...CURRENCIES.map((c) => c.code), 'CAD', 'CHF', 'PLN', 'UAH', 'COP', 'ARS'];
+export const EXTRA_CURRENCIES = [
+  { code: 'CAD', sym: 'CA$', en: 'Canadian dollar', es: 'Dólar canadiense' },
+  { code: 'CHF', sym: 'CHF', en: 'Swiss franc', es: 'Franco suizo' },
+  { code: 'PLN', sym: 'zł', en: 'Polish złoty', es: 'Złoty polaco' },
+  { code: 'UAH', sym: '₴', en: 'Ukrainian hryvnia', es: 'Grivna ucraniana' },
+  { code: 'COP', sym: 'CO$', en: 'Colombian peso', es: 'Peso colombiano' },
+  { code: 'ARS', sym: 'AR$', en: 'Argentine peso', es: 'Peso argentino' },
+];
+
+export const ALL_CURRENCIES = [...CURRENCIES, ...EXTRA_CURRENCIES];
+export const CURRENCY_CODES = ALL_CURRENCIES.map((c) => c.code);
 
 export const DEF_CATS = ['Fixed', 'Variable', 'Debt', 'Savings', 'Subscriptions', 'Miscellaneous'];
 export const CAT_COL = ['#0b5d63', '#3b7fb0', '#c08a2b', '#6f8a3a', '#8c4f7f', '#7d8790', '#b5563c', '#4a5fa8', '#2f8f83', '#a0682f'];
@@ -161,6 +171,7 @@ export const ACCOUNT_TYPES = [
   { id: 'cash', emoji: '💵', liability: false, en: 'Cash', es: 'Efectivo' },
   { id: 'investment', emoji: '📈', liability: false, en: 'Investments', es: 'Inversiones' },
   { id: 'credit', emoji: '💳', liability: true, en: 'Credit card', es: 'Tarjeta de crédito' },
+  { id: 'loan', emoji: '🏛️', liability: true, en: 'Loan / debt', es: 'Préstamo / deuda' },
 ];
 
 export const HUB_KEYS = ['home', 'daily', 'plan', 'forecast', 'insights'];

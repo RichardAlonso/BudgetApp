@@ -71,9 +71,14 @@ export function normalizeState(d) {
   if (!PLAN_SUBS.includes(st.planSub)) st.planSub = 'expenses';
   if (!FORECAST_SUBS.includes(st.forecastSub)) st.forecastSub = 'cashflow';
 
+  const HEX_RE = /^#[0-9a-f]{3,8}$/i;
   if (!Array.isArray(st.categories) || !st.categories.length) st.categories = [...DEF_CATS];
   if (!Array.isArray(st.dcats) || !st.dcats.length) {
     st.dcats = DCAT_DEF.map((x) => ({ id: x.id, emoji: x.emoji, color: x.color, name: null, link: null }));
+  } else {
+    for (const dc of st.dcats) {
+      if (dc && (!dc.color || !HEX_RE.test(dc.color))) dc.color = '#7d8790';
+    }
   }
   if (!PALETTES[st.palette]) st.palette = 'ledger';
   if (!FONTS[st.font]) st.font = 'classic';
@@ -82,7 +87,13 @@ export function normalizeState(d) {
   st.name = typeof st.name === 'string' ? st.name.trim().slice(0, 40) : '';
   st.obStep = Number.isInteger(st.obStep) && st.obStep > 0 && st.obStep < 5 ? st.obStep : 0;
   if (!Array.isArray(st.favs)) st.favs = [];
-  if (!st.catColors || typeof st.catColors !== 'object') st.catColors = {};
+  if (!st.catColors || typeof st.catColors !== 'object') {
+    st.catColors = {};
+  } else {
+    for (const [k, v] of Object.entries(st.catColors)) {
+      if (typeof v !== 'string' || !HEX_RE.test(v)) delete st.catColors[k];
+    }
+  }
   if (!st.catBuckets || typeof st.catBuckets !== 'object') st.catBuckets = {};
   if (!Array.isArray(st.accounts)) st.accounts = [];
   if (!st.netWorthHistory || typeof st.netWorthHistory !== 'object') st.netWorthHistory = {};

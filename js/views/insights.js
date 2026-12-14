@@ -288,6 +288,14 @@ export function vInsights() {
     ${yearReviewBanner}
     <div class="figs cf3 f4"><div class="fig"><b>${fm(totInc / rows.length)}</b><span>${L('Average income', 'Ingreso promedio')}</span></div><div class="fig"><b>${fm(totSpent / rows.length)}</b><span>${L('Average spent', 'Gasto promedio')}</span></div><div class="fig"><b>${rate}%</b><span>${L('Of income saved', 'Del ingreso ahorrado')}</span></div><div class="fig"><b>${topCat ? esc(catLabel(topCat)) : '—'}</b><span>${L('Biggest spending category', 'Mayor categoría de gasto')}</span></div></div>
     <div class="grid2 sect">${needsWantsCard(ks)}${subRadarCard(cur)}</div>
+    <section class="sect card-panel sankey-card">
+      <div class="secthead">
+        <h2>🌊 ${L('Money flow (Sankey)', 'Flujo del dinero (Sankey)')}</h2>
+        <button type="button" class="btn small" id="sankeyDl">⬇ ${L('Download SVG', 'Descargar SVG')}</button>
+      </div>
+      <div class="chart-readout" id="sankeyReadout"></div>
+      <div class="sankey-wrap" role="img" aria-label="${L('Money flow from income to categories', 'Flujo del dinero desde ingresos a categorías')}"><svg id="sankeySvg" data-months="${esc(ks.join(','))}"></svg></div>
+    </section>
     <section class="sect"><div class="secthead"><h2>${L('Income, planned and spent', 'Ingresos, previsto y gastado')}</h2><ul class="legend" style="margin:0"><li><i class="dot" style="background:var(--acc)"></i>${L('Income', 'Ingresos')}</li><li><i class="dot" style="background:var(--panel2);outline:1px solid var(--rule)"></i>${L('Planned', 'Previsto')}</li><li><i class="dot" style="background:#c08a2b"></i>${L('Spent', 'Gastado')}</li></ul></div>
       <div class="rchart">${cols}</div>
       <div class="chart-readout" id="repReadout"></div>

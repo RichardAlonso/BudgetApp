@@ -6,7 +6,7 @@ import {
 } from '../i18n.js';
 import {
   catColor, dailyStatus, daysSinceLastDaily, dcName, dcOf, debtStart, extraChecks, goalProgress, hasData,
-  isOccurrencePaid, limitAlerts, loggingStreak, netWorthSummary, pcName, planned, safeToSpend, totals,
+  isOccurrencePaid, limitAlerts, loggingStreak, monthPace, netWorthSummary, pcName, planned, safeToSpend, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { limitMsg } from '../ui/forms.js';
@@ -255,7 +255,7 @@ function dailyCard() {
   return `<section class="dcard2"><div class="secthead"><h2>📅 ${L('Daily spending', 'Gastos diarios')}</h2><button class="btn small" data-tab="daily">${L('Open Daily', 'Abrir Diario')}</button></div>
     <div class="figs"><div class="fig"><b>${fm(D.total)}</b><span>${L('{n} {word} this month', '{n} {word} este mes', { n: D.n, word: pluralWord(D.n, 'entry') })}</span></div>
     <div class="fig">${st.lines.length ? `<b class="${st.left < 0 ? 'bad' : ''}">${fm(Math.abs(st.left))}</b><span>${st.left < 0 ? L('over the daily budget', 'por encima del presupuesto diario') : st.perDay ? L('left · {amt}/day', 'disponible · {amt}/día', { amt: fm(st.perDay) }) : L('left in the daily budget', 'disponible en el presupuesto diario')}</span>` : `<b>${fm(td ? td.sum : 0)}</b><span>${L('today', 'hoy')}</span>`}</div></div>
-    ${cats.length ? `<div class="bars" style="margin-top:14px">${cats.map(([id, v]) => { const dc = dcOf(S, id); return `<div class="brow"><span><span aria-hidden="true">${esc(dc.emoji)}</span> ${esc(dcName(dc, lang))}</span><div class="track"><i style="width:${(v.sum / mx) * 100}%;background:${esc(dc.color)}"></i></div><small>${fm(v.sum)}</small></div>`; }).join('')}</div>` : `<p class="mute" style="margin:12px 0 0">${L('Nothing logged yet. Tap + to add today’s first expense.', 'Nada registrado aún. Toca + para añadir el primer gasto de hoy.')}</p>`}
+    ${cats.length ? `<div class="bars" style="margin-top:14px">${cats.map(([id, v]) => { const dc = dcOf(S, id); return `<div class="brow"><span><span aria-hidden="true">${esc(dc.emoji)}</span> ${esc(dcName(dc, lang))}</span><div class="track"><i style="width:${Math.max(0, (v.sum / mx) * 100)}%;background:${esc(dc.color)}"></i></div><small>${fm(v.sum)}</small></div>`; }).join('')}</div>` : `<p class="mute" style="margin:12px 0 0">${L('Nothing logged yet. Tap + to add today’s first expense.', 'Nada registrado aún. Toca + para añadir el primer gasto de hoy.')}</p>`}
     ${limitBox(cur)}
     ${D.loose > 0.004 ? `<p class="mute" style="font-size:13px;margin:10px 0 0">${L('{amt} isn’t counted toward a budget line.', '{amt} no cuentan para ninguna partida.', { amt: fm(D.loose) })} <button class="link" data-act="settings-daily" style="color:var(--acc)">${L('Link it', 'Vincular')}</button></p>` : ''}</section>`;
 }
@@ -294,11 +294,18 @@ export function vHome() {
     + (L_ > 0.005 ? `<li><button type="button" data-mseg="__free" data-amt="${L_}" data-pct="${pctOfInc(L_)}" aria-pressed="false"><i class="dot" style="background:repeating-linear-gradient(135deg,var(--acc) 0 2px,var(--soft) 2px 5px)"></i>${L('Left to assign', 'Por asignar')} <span class="mute">${fm(L_)}</span></button></li>` : '')
     + (L_ < -0.005 ? `<li><i class="dot" style="background:var(--ink);width:3px"></i>${L('Your income', 'Tus ingresos')} <span class="mute">${fm(T.income)}</span></li>` : '');
 
+  const pace = monthPace(cur);
+  const paceTitle = pace ? L('Month pace: day {d} of {n} ({pct}%)', 'Ritmo del mes: día {d} de {n} ({pct}%)', { d: pace.day, n: pace.totalDays, pct: pace.pct }) : '';
   const cats = Object.entries(T.byCat).filter(([, v]) => v.plan > 0 || v.act > 0);
   const mx = Math.max(1, ...cats.map(([, v]) => Math.max(v.plan, v.act)));
   const pva = cats.map(([c, v]) => {
     const over = v.act > v.plan + 0.004;
-    return `<div class="brow"><span>${esc(tc(c))}</span><div class="track" role="img" aria-label="${esc(tc(c))}: ${fm(v.act)} / ${fm(v.plan)}"><i class="plan" style="width:${(v.plan / mx) * 100}%;background:${catColor(S, c)}"></i><i style="width:${(v.act / mx) * 100}%;background:${over ? 'var(--bad)' : catColor(S, c)}"></i></div><small>${fm(v.act)} ${L('of', 'de')} ${fm(v.plan)}${over ? ` · <span class="bad">${L('over', 'de más')}</span>` : ''}</small></div>`;
+    const planW = Math.max(0, (v.plan / mx) * 100);
+    const actW = Math.max(0, (v.act / mx) * 100);
+    const paceMark = pace && v.plan > 0 && planW >= 6
+      ? `<em class="pace-mark" style="left:${(planW * pace.pct) / 100}%" title="${esc(paceTitle)}" aria-hidden="true"></em>`
+      : '';
+    return `<div class="brow"><span>${esc(tc(c))}</span><div class="track" role="img" aria-label="${esc(tc(c))}: ${fm(v.act)} / ${fm(v.plan)}"><i class="plan" style="width:${planW}%;background:${catColor(S, c)}"></i><i style="width:${actW}%;background:${over ? 'var(--bad)' : catColor(S, c)}"></i>${paceMark}</div><small>${fm(v.act)} ${L('of', 'de')} ${fm(v.plan)}${over ? ` · <span class="bad">${L('over', 'de más')}</span>` : ''}</small></div>`;
   }).join('');
 
   const pcRows = T.pcs.filter((p) => p.amount > 0).map((p) => {
@@ -341,7 +348,7 @@ export function vHome() {
     </section>
     <div class="grid2 sect">${goalsCard(T)}${dailyCard()}</div>
     <div class="grid2 sect">
-      <section class="card-panel"><div class="secthead"><h2>${L('Planned vs. spent', 'Previsto vs. gastado')}</h2></div><div class="bars">${pva || `<p class="mute">${L('Add expenses to see this.', 'Añade gastos para ver esto.')}</p>`}</div><p class="mute" style="font-size:13px;margin-bottom:0">${L('Light bar is planned, solid bar is spent. Daily spending is included.', 'La barra clara es lo previsto y la sólida lo gastado. Incluye los gastos diarios.')}</p></section>
+      <section class="card-panel"><div class="secthead"><h2>${L('Planned vs. spent', 'Previsto vs. gastado')}</h2>${pace ? `<span class="mute" style="font-size:12.5px">${L('Day {d}/{n}', 'Día {d}/{n}', { d: pace.day, n: pace.totalDays })}</span>` : ''}</div><div class="bars">${pva || `<p class="mute">${L('Add expenses to see this.', 'Añade gastos para ver esto.')}</p>`}</div><p class="mute" style="font-size:13px;margin-bottom:0">${L('Light bar is planned, solid bar is spent. Daily spending is included.', 'La barra clara es lo previsto y la sólida lo gastado. Incluye los gastos diarios.')}${pace ? ' ' + L('The tick marks today’s pace.', 'La marca indica el ritmo de hoy.') : ''}</p></section>
       <section class="card-panel"><div class="secthead"><h2>${L('Paychecks', 'Cobros')}</h2><button class="btn small" data-tab="plan" data-sub="paychecks">${L('Assign bills', 'Asignar pagos')}</button></div><div class="bars">${pcRows}</div></section>
     </div>
     <section class="sect card-panel"><div class="secthead"><h2>${L('Bills with due dates', 'Pagos con fecha')}</h2>${dated.length ? `<button class="btn small" data-act="export-ics">📅 ${L('Add to Calendar (.ics)', 'Añadir al calendario (.ics)')}</button>` : ''}</div><ul class="dated">${dl}</ul></section>
