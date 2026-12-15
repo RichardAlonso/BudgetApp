@@ -1,10 +1,10 @@
 /* Hub 4: Forecast — Sub-tabs: Cash Flow (scrubber + Cash-Gap Rescue) · Debts (Avalanche vs. Snowball) · Accounts & Net Worth */
 import { ACCOUNT_TYPES } from '../constants.js';
 import {
-  addM, cap, dfmt, esc, fm, kLabel, kp, kShort, L, lDate, mName, moN, pluralWord, r2, sDate, wdShort, wk0,
+  addM, cap, dayN, dfmt, dim, ds, esc, fm, fmCompact, getToday, getTodayStr, kLabel, kp, kShort, L, lDate, mName, moN, pluralWord, r2, sDate, wdShort, wk0,
 } from '../i18n.js';
 import {
-  cashflow, cashGapRescue, catColor, cfStart, debtPlan, debtStart, getMonth, hasData, monthlyAvg, netWorthSummary, payoff,
+  cashflow, cashGapRescue, catColor, cfStart, debtPlan, debtStart, getMonth, hasData, isOccurrencePaid, monthlyAvg, netWorthSummary, payoff, planned, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { emptyCard } from './home.js';
@@ -13,6 +13,9 @@ export const extraVals = {};
 export const DebtSimUI = {
   strategy: 'avalanche', // 'avalanche' | 'snowball'
   extra: '',
+};
+export const BillCalUI = {
+  selDay: null,
 };
 
 export function whatIf(e, B, P, base, x) {
@@ -267,13 +270,123 @@ function vAccounts() {
     </section>`;
 }
 
+function vBillCalendar() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const T = totals(S, cur, Store.memo);
+  if (!hasData(T.m)) return emptyCard();
+  const [y, mo] = kp(cur);
+  const n = dim(y, mo);
+  const todayStr = getTodayStr(getToday());
+  const byDay = {};
+  const addEv = (dStr, ev) => {
+    if (!dStr || dStr.slice(0, 7) !== cur) return;
+    (byDay[dStr] = byDay[dStr] || []).push(ev);
+  };
+
+  for (const p of T.pcs) {
+    if (p.carry || p.t == null || !(p.amount > 0)) continue;
+    addEv(ds(p.t), { kind: 'inc', name: p.inc?.name || L('Paycheck', 'Cobro'), amt: p.amount, sid: p.inc?.sid || '' });
+  }
+  for (const it of T.its) {
+    if (it.virtual) continue;
+    const e = it.e;
+    const valid = it.dates.filter((d) => d != null);
+    const per = ['twice_monthly', 'biweekly', 'weekly', 'every_n_months'].includes(e.freq)
+      ? (+e.amount || 0)
+      : planned(S, e, cur, Store.memo);
+    for (const d of valid) {
+      const dStr = ds(d);
+      const paid = isOccurrencePaid(e, dStr);
+      addEv(dStr, { kind: 'bill', name: e.name, amt: per, sid: e.sid, dStr, multi: valid.length > 1, paid, cat: e.cat, overdue: !paid && dStr < todayStr });
+    }
+  }
+
+  const st = cfStart(S, cur, Store.memo, Store.cfMemo);
+  const balByDay = {};
+  if (st != null) {
+    const cf = cashflow(S, cur, st.v, Store.memo);
+    for (const d of cf.days) balByDay[ds(d.t)] = d.end;
+  }
+
+  if (!BillCalUI.selDay || BillCalUI.selDay.slice(0, 7) !== cur) {
+    BillCalUI.selDay = todayStr.slice(0, 7) === cur
+      ? todayStr
+      : (Object.keys(byDay).sort()[0] || `${cur}-01`);
+  }
+
+  const firstWd = new Date(Date.UTC(y, mo, 1)).getUTCDay();
+  const lead = (firstWd - wk0() + 7) % 7;
+  const wds = [...Array(7)].map((_, i) => `<div>${esc(wdShort((wk0() + i) % 7))}</div>`).join('');
+  let cells = '<div class="bcal-pad"></div>'.repeat(lead);
+  for (let day = 1; day <= n; day++) {
+    const dStr = `${cur}-${String(day).padStart(2, '0')}`;
+    const evs = byDay[dStr] || [];
+    const sel = BillCalUI.selDay === dStr;
+    const isToday = dStr === todayStr;
+    const bal = balByDay[dStr];
+    const pills = evs.slice(0, 3).map((ev) => {
+      if (ev.kind === 'inc') return `<span class="bcal-pill inc" title="${esc(ev.name)}">+${fmCompact(ev.amt)}</span>`;
+      return `<span class="bcal-pill bill${ev.paid ? ' paid' : ev.overdue ? ' over' : ''}" title="${esc(ev.name)}">${ev.paid ? '✓ ' : ''}${esc(ev.name.slice(0, 10))}</span>`;
+    }).join('') + (evs.length > 3 ? `<span class="bcal-more">+${evs.length - 3}</span>` : '');
+    cells += `<button type="button" class="bcal-cell${sel ? ' sel' : ''}${isToday ? ' today' : ''}${evs.length ? ' has' : ''}" data-act="bcal-day" data-id="${dStr}" aria-pressed="${sel}">
+      <span class="bcal-dn">${day}</span>
+      <span class="bcal-pills">${pills}</span>
+      ${bal != null && evs.length ? `<span class="bcal-bal${bal < 0 ? ' bad' : ''}">${fmCompact(bal)}</span>` : ''}
+    </button>`;
+  }
+
+  const selEvs = byDay[BillCalUI.selDay] || [];
+  const selBal = balByDay[BillCalUI.selDay];
+  const dayList = selEvs.length
+    ? `<ul class="bcal-list">${selEvs.map((ev) => {
+      if (ev.kind === 'inc') {
+        return `<li class="bcal-item inc"><span class="bcal-tag ok">💰 ${L('Paycheck', 'Cobro')}</span><button class="link" data-act="edit-inc" data-id="${esc(ev.sid)}"><b>${esc(ev.name)}</b></button><span class="num ok">+${fm(ev.amt)}</span></li>`;
+      }
+      return `<li class="bcal-item bill${ev.paid ? ' done' : ''}">
+        <label class="bcal-chk"><input type="checkbox" data-bcal-paid="${esc(ev.sid)}" data-bcal-date="${esc(ev.dStr)}" data-bcal-multi="${ev.multi ? '1' : ''}"${ev.paid ? ' checked' : ''} aria-label="${esc(ev.name)} ${L('paid', 'pagado')}"></label>
+        <div class="bcal-meta"><button class="link" data-act="edit-exp" data-id="${esc(ev.sid)}"><b>${esc(ev.name)}</b></button><span class="mute">${ev.paid ? L('Paid', 'Pagado') : ev.overdue ? `<span class="bad">${L('Overdue', 'Vencido')}</span>` : L('Due', 'Vence')}</span></div>
+        <span class="num">−${fm(ev.amt)}</span>
+      </li>`;
+    }).join('')}</ul>`
+    : `<p class="mute" style="margin:10px 0 0">${L('No paychecks or bills scheduled on this day.', 'No hay cobros ni pagos programados este día.')}</p>`;
+
+  const totalInc = Object.values(byDay).flat().filter((x) => x.kind === 'inc').reduce((s, x) => s + x.amt, 0);
+  const totalBills = Object.values(byDay).flat().filter((x) => x.kind === 'bill').reduce((s, x) => s + x.amt, 0);
+  const unpaidBills = Object.values(byDay).flat().filter((x) => x.kind === 'bill' && !x.paid).length;
+
+  return `<div class="secthead"><h2>📅 ${L('Bills & paychecks calendar', 'Calendario de pagos y cobros')} · ${kLabel(cur)}</h2>
+      <div class="row"><button class="btn small" data-act="export-ics">📅 ${L('Add to Calendar (.ics)', 'Añadir al calendario (.ics)')}</button><button class="btn small primary" data-act="add-exp">${L('+ Add expense', '+ Añadir gasto')}</button></div>
+    </div>
+    <div class="figs" style="margin:0 0 14px">
+      <div class="fig"><b class="ok">${fm(totalInc)}</b><span>${L('Scheduled income', 'Ingresos programados')}</span></div>
+      <div class="fig"><b>${fm(totalBills)}</b><span>${L('Dated bills', 'Pagos con fecha')}</span></div>
+      <div class="fig"><b class="${unpaidBills ? 'warn' : 'ok'}">${unpaidBills}</b><span>${L('Unpaid left', 'Pendientes')}</span></div>
+    </div>
+    <div class="bcal-wrap">
+      <section class="card-panel bcal-box">
+        <div class="bcal-wds">${wds}</div>
+        <div class="bcal-grid">${cells}</div>
+        <p class="mute" style="font-size:12.5px;margin:10px 0 0">${L('Green pills are paydays, neutral/red are bills (✓ = paid).', 'Las etiquetas verdes son días de cobro y las neutras/rojas son pagos (✓ = pagado).')}</p>
+      </section>
+      <section class="card-panel bcal-detail" id="bcalDetail">
+        <div class="secthead" style="margin-bottom:6px">
+          <h3>${esc(lDate(BillCalUI.selDay))}</h3>
+          ${selBal != null ? `<span class="badge${selBal < 0 ? ' bad' : ' acc'}">${L('Est. bal', 'Saldo est.')}: ${fm(selBal)}</span>` : ''}
+        </div>
+        ${dayList}
+      </section>
+    </div>`;
+}
+
 export function vForecast() {
   const sub = Store.S.settings.forecastSub || 'cashflow';
   const accCount = (Store.S.settings.accounts || []).length;
   const subnav = `<div class="subnav" role="tablist" aria-label="${L('Forecast sections', 'Secciones de Pronóstico')}">
     <button role="tab" data-sub="cashflow" aria-selected="${sub === 'cashflow'}">${L('Cash flow', 'Flujo de caja')}</button>
+    <button role="tab" data-sub="calendar" aria-selected="${sub === 'calendar'}">📅 ${L('Calendar', 'Calendario')}</button>
     <button role="tab" data-sub="debts" aria-selected="${sub === 'debts'}">${L('Debts', 'Deudas')}</button>
     <button role="tab" data-sub="accounts" aria-selected="${sub === 'accounts'}">${L('Accounts', 'Cuentas')}${accCount ? ` <span class="tab-badge">${accCount}</span>` : ''}</button>
   </div>`;
-  return subnav + (sub === 'debts' ? vDebts() : sub === 'accounts' ? vAccounts() : vCashflow());
+  return subnav + (sub === 'calendar' ? vBillCalendar() : sub === 'debts' ? vDebts() : sub === 'accounts' ? vAccounts() : vCashflow());
 }

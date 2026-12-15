@@ -2,17 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  blankMonth, calcStartBalFromToday, cashflow, cashGapRescue, catColor, dailyMap, daysSinceLastDaily, debtPlan,
-  debtStart, evalAmountExpr, extraChecks, fund, fundStart, goalProgress, logSum, monthPace, needsWantsSplit,
-  netWorthSummary, occ, payoff, planned, safeToSpend, sankeyData, subscriptionRadar, suggestCore, suggestMerchants,
-  totals,
+  avgActualForExpense, blankMonth, calcStartBalFromToday, cashflow, cashGapRescue, catAvgCompare, catColor, dailyMap,
+  dailyStatus, daysSinceLastDaily, debtPlan, debtStart, emergencyRunway, envelopeCarry, evalAmountExpr, extraChecks,
+  fund, fundStart, goalProgress, logSum, monthPace, needsWantsSplit, netWorthSummary, occ, payoff, planned,
+  safeToSpend, sankeyData, subscriptionRadar, suggestCore, suggestMerchants, totals,
 } from '../js/math.js';
-import { decryptBackup, encryptBackup, isEncryptedBackup } from '../js/crypto.js';
-import { detectDelimiter, fromCSV, isPlannerCSV, normDate, parseBankCSV, toCSV } from '../js/csv.js';
+import { decryptBackup, encryptBackup, hashPin, isEncryptedBackup, verifyPin } from '../js/crypto.js';
+import { detectDelimiter, fromCSV, guessDailyCategory, isPlannerCSV, normDate, parseBankCSV, toCSV } from '../js/csv.js';
+import { isOFX, isQIF, parseOFX, parseQIF } from '../js/ofx.js';
 import { buildBillsICS } from '../js/ics.js';
 import { buildFeedbackPayload, flushFeedbackQueue, submitFeedback } from '../js/feedback.js';
 import { mergeStates } from '../js/merge.js';
-import { normalizeState } from '../js/storage.js';
+import { normalizeState, Store } from '../js/storage.js';
 import { parseVoiceExpense } from '../js/voice.js';
 import { ds, fmCompact, setLocale } from '../js/i18n.js';
 import { DEF_CATS, DCAT_DEF } from '../js/constants.js';
@@ -614,6 +615,170 @@ test('v3.4 crypto: encryptBackup() and decryptBackup() round-trip with AES-GCM-2
 
   await assert.rejects(() => decryptBackup(env, 'wrong-password'), /WRONG_PASSPHRASE/);
 });
+
+test('v3.5 envelopeCarry(): accumulates unspent per-line rollover across months and includes it in dailyStatus', () => {
+  const S = baseState();
+  S.settings.dailyLine = 'groc';
+  S.months['2026-01'] = {
+    ...blankMonth(),
+    expenses: [{ sid: 'groc', name: 'Groceries', cat: 'Variable', amount: 400, freq: 'monthly', rollover: true, actual: 320 }],
+  };
+  S.months['2026-02'] = {
+    ...blankMonth(),
+    expenses: [{ sid: 'groc', name: 'Groceries', cat: 'Variable', amount: 400, freq: 'monthly', rollover: true, actual: 450 }],
+  };
+  S.months['2026-03'] = {
+    ...blankMonth(),
+    expenses: [{ sid: 'groc', name: 'Groceries', cat: 'Variable', amount: 400, freq: 'monthly', rollover: true, actual: null }],
+  };
+  // Jan: 400 - 320 = +80 carry into Feb
+  assert.equal(envelopeCarry(S, S.months['2026-02'].expenses[0], '2026-02'), 80);
+  // Feb: 80 + 400 - 450 = +30 carry into Mar
+  assert.equal(envelopeCarry(S, S.months['2026-03'].expenses[0], '2026-03'), 30);
+  // dailyStatus includes the +30 carried balance
+  const st = dailyStatus(S, '2026-03', new Date(2026, 2, 10));
+  assert.equal(st.plan, 430);
+});
+
+test('v3.5 avgActualForExpense(), catAvgCompare(), and emergencyRunway()', () => {
+  const S = baseState();
+  S.months['2026-01'] = {
+    ...blankMonth(),
+    expenses: [{ sid: 'e1', name: 'Groceries', cat: 'Variable', amount: 400, freq: 'monthly', actual: 420 }],
+  };
+  S.months['2026-02'] = {
+    ...blankMonth(),
+    expenses: [{ sid: 'e1', name: 'Groceries', cat: 'Variable', amount: 400, freq: 'monthly', actual: 480 }],
+  };
+  S.months['2026-03'] = {
+    ...blankMonth(),
+    expenses: [
+      { sid: 'e1', name: 'Groceries', cat: 'Variable', amount: 400, freq: 'monthly', actual: 540 },
+      { sid: 'e2', name: 'Rent', cat: 'Fixed', amount: 1500, freq: 'monthly', actual: 1500 },
+    ],
+  };
+  S.settings.accounts = [
+    { id: 'a1', name: 'Checking', type: 'checking', balance: 2000 },
+    { id: 'a2', name: 'Savings', type: 'savings', balance: 4000 },
+    { id: 'a3', name: 'Brokerage', type: 'investment', balance: 10000 },
+  ];
+  const avg = avgActualForExpense(S, S.months['2026-03'].expenses[0], '2026-03', 3);
+  assert.equal(avg.avg, 450);
+  assert.equal(avg.count, 2);
+
+  const cmp = catAvgCompare(S, '2026-03', 3);
+  assert.equal(cmp.monthsUsed, 2);
+  const varRow = cmp.rows.find((r) => r.cat === 'Variable');
+  assert.equal(varRow.current, 540);
+  assert.equal(varRow.avg, 450);
+  assert.equal(varRow.delta, 90);
+  assert.equal(varRow.pct, 20);
+
+  const rw = emergencyRunway(S, '2026-03');
+  assert.equal(rw.liquid, 6000);
+  assert.equal(rw.essential, 1500);
+  assert.equal(rw.months, 4);
+});
+
+test('v3.5 OFX/QFX & QIF parsing with FITID deduplication and custom merchantRules priority', () => {
+  const S = baseState();
+  S.settings.merchantRules = [{ id: 'r1', match: 'blue bottle', cat: 'coffee' }];
+  S.months['2026-04'] = {
+    ...blankMonth(),
+    daily: [{ id: 'd1', date: '2026-04-02', amt: 15, cat: 'eating', note: 'Existing', fitid: 'TX100' }],
+  };
+
+  assert.equal(guessDailyCategory('BLUE BOTTLE ROASTERS SF', S), 'coffee');
+
+  const ofx = `OFXHEADER:100
+<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><BANKTRANLIST>
+<STMTTRN>
+<TRNTYPE>DEBIT
+<DTPOSTED>20260402120000
+<TRNAMT>-15.00
+<FITID>TX100
+<NAME>DUPLICATE LUNCH
+</STMTTRN>
+<STMTTRN>
+<TRNTYPE>DEBIT
+<DTPOSTED>20260405120000
+<TRNAMT>-6.75
+<FITID>TX101
+<NAME>BLUE BOTTLE &amp; CO
+</STMTTRN>
+<STMTTRN>
+<TRNTYPE>CREDIT
+<DTPOSTED>20260406120000
+<TRNAMT>12.00
+<FITID>TX102
+<NAME>STORE REFUND
+</STMTTRN>
+</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+
+  assert.equal(isOFX(ofx), true);
+  const parsed = parseOFX(ofx, { S, includeRefunds: true });
+  assert.equal(parsed.items.length, 3);
+  const dup = parsed.items.find((x) => x.fitid === 'TX100');
+  const coffee = parsed.items.find((x) => x.fitid === 'TX101');
+  const ref = parsed.items.find((x) => x.fitid === 'TX102');
+  assert.equal(dup.dup, true);
+  assert.equal(dup.selected, false);
+  assert.equal(coffee.cat, 'coffee');
+  assert.equal(coffee.note, 'BLUE BOTTLE & CO');
+  assert.equal(ref.refund, true);
+  assert.equal(ref.amt, 12);
+
+  const qif = `!Type:Bank\nD04/08/2026\nT-24.50\nPBlue Bottle Roasters\n^\n`;
+  assert.equal(isQIF(qif), true);
+  const qp = parseQIF(qif, { S });
+  assert.equal(qp.items.length, 1);
+  assert.equal(qp.items[0].date, '2026-04-08');
+  assert.equal(qp.items[0].amt, 24.5);
+  assert.equal(qp.items[0].cat, 'coffee');
+});
+
+test('v3.5 crypto PIN lock: hashPin() and verifyPin() validate PINs with PBKDF2-SHA256', async () => {
+  await assert.rejects(() => hashPin('12'), /at least 4/);
+  const lock = await hashPin('2468');
+  assert.ok(lock.salt && lock.hash && lock.autoLock === true);
+  assert.equal(await verifyPin('2468', lock), true);
+  assert.equal(await verifyPin('9999', lock), false);
+});
+
+test('v3.5 Store undo() and redo() maintain multi-step history and clear redo on new checkpoint', () => {
+  const prevS = Store.S;
+  const prevUndo = Store.undoStack;
+  const prevRedo = Store.redoStack;
+  try {
+    Store.S = normalizeState(baseState());
+    Store.undoStack = [];
+    Store.redoStack = [];
+    Store.S.settings.name = 'Alpha';
+    Store.checkpoint();
+    Store.S.settings.name = 'Beta';
+    Store.checkpoint();
+    Store.S.settings.name = 'Gamma';
+
+    assert.equal(Store.canUndo(), true);
+    assert.equal(Store.canRedo(), false);
+    assert.equal(Store.undo(), true);
+    assert.equal(Store.S.settings.name, 'Beta');
+    assert.equal(Store.canRedo(), true);
+    assert.equal(Store.undo(), true);
+    assert.equal(Store.S.settings.name, 'Alpha');
+    assert.equal(Store.redo(), true);
+    assert.equal(Store.S.settings.name, 'Beta');
+
+    Store.checkpoint();
+    Store.S.settings.name = 'Delta';
+    assert.equal(Store.canRedo(), false);
+  } finally {
+    Store.S = prevS;
+    Store.undoStack = prevUndo;
+    Store.redoStack = prevRedo;
+  }
+});
+
 
 
 

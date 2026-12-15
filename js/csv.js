@@ -402,6 +402,11 @@ export function guessDailyCategory(desc, S) {
   const fallback = validIds.has('other') ? 'other' : (S?.settings?.dcats?.[0]?.id || 'other');
   if (!clean) return fallback;
 
+  for (const rule of S?.settings?.merchantRules || []) {
+    const pat = String(rule?.match || '').trim().toLowerCase();
+    if (pat && clean.includes(pat) && (!validIds.size || validIds.has(rule.cat))) return rule.cat;
+  }
+
   const counts = {};
   for (const m of Object.values(S?.months || {})) {
     for (const x of m.daily || []) {

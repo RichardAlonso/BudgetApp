@@ -709,7 +709,7 @@ export function dailyStatus(S, k, now = getToday(), memo = {}) {
   let plan = 0;
   let spent = 0;
   for (const e of lines) {
-    plan += planned(S, e, k, memo);
+    plan += planned(S, e, k, memo) + envelopeCarry(S, e, k, memo);
     spent += actv(S, e, k, memo) || 0;
   }
   const [y, m] = kp(k);
@@ -1178,3 +1178,85 @@ export function sankeyData(S, ks, memo = {}) {
   const totalFlow = r2(Math.max(totalIncome, totalSpent));
   return { sources, targets, totalIncome, totalSpent, surplus, totalFlow };
 }
+
+/* Per-line envelope rollover: accumulates unspent (planned - actual, clamped >= 0) across prior consecutive months with rollover enabled */
+export function envelopeCarry(S, e, k, memo = {}) {
+  if (!e || !e.rollover || !e.sid || e.freq === 'every_n_months') return 0;
+  const mkKey = `env:${e.sid}:${k}`;
+  if (mkKey in memo) return memo[mkKey];
+  const prevKeys = Object.keys(S?.months || {}).filter((x) => x < k).sort();
+  let carry = 0;
+  for (const pk of prevKeys) {
+    const pe = S.months[pk]?.expenses?.find((x) => x.sid === e.sid);
+    if (!pe || !pe.rollover) {
+      carry = 0;
+      continue;
+    }
+    const pl = planned(S, pe, pk, memo);
+    const ac = actv(S, pe, pk, memo) ?? 0;
+    carry = r2(Math.max(0, carry + pl - ac));
+  }
+  return (memo[mkKey] = carry);
+}
+
+/* 3-month average actual spending for an expense line (prior months strictly before k) */
+export function avgActualForExpense(S, e, k, monthsBack = 3, memo = {}) {
+  if (!e) return null;
+  const vals = [];
+  for (let i = 1; i <= monthsBack; i++) {
+    const pk = addM(k, -i);
+    const pm = S?.months?.[pk];
+    if (!pm || !hasData(pm)) continue;
+    const match = (pm.expenses || []).find((x) => x.sid === e.sid)
+      || (pm.expenses || []).find((x) => x.name?.toLowerCase() === e.name?.toLowerCase() && x.cat === e.cat);
+    if (!match) continue;
+    const ac = actv(S, match, pk, memo);
+    if (ac != null && ac > 0.004) vals.push(ac);
+  }
+  if (!vals.length) return null;
+  const avg = r2(vals.reduce((s, v) => s + v, 0) / vals.length);
+  return { avg, count: vals.length };
+}
+
+/* Category-level comparison of current month actuals vs. average of up to 3 prior months with data */
+export function catAvgCompare(S, k, monthsBack = 3, memo = {}) {
+  const priorKeys = [];
+  for (let i = 1; i <= monthsBack * 2 && priorKeys.length < monthsBack; i++) {
+    const pk = addM(k, -i);
+    const pm = S?.months?.[pk];
+    if (pm && (hasData(pm) || (pm.daily && pm.daily.length))) priorKeys.push(pk);
+  }
+  if (!priorKeys.length) return { monthsUsed: 0, rows: [] };
+  const curT = totals(S, k, memo);
+  const priorT = priorKeys.map((pk) => totals(S, pk, memo));
+  const cats = new Set([
+    ...Object.keys(curT.byCat),
+    ...priorT.flatMap((t) => Object.keys(t.byCat)),
+  ]);
+  const rows = [];
+  for (const c of cats) {
+    const current = r2(curT.byCat[c]?.act || 0);
+    const histVals = priorT.map((t) => r2(t.byCat[c]?.act || 0));
+    const avg = r2(histVals.reduce((s, v) => s + v, 0) / priorKeys.length);
+    if (current < 0.005 && avg < 0.005) continue;
+    const delta = r2(current - avg);
+    const pct = avg > 0.005 ? Math.round((delta / avg) * 100) : (current > 0 ? 100 : 0);
+    rows.push({ cat: c, current, avg, delta, pct });
+  }
+  rows.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  return { monthsUsed: priorKeys.length, rows };
+}
+
+/* Emergency fund runway: liquid cash/checking/savings divided by monthly essential ("need") burn */
+export function emergencyRunway(S, k, memo = {}) {
+  const nw = netWorthSummary(S, k, memo);
+  const liquid = r2(nw.accounts
+    .filter((a) => ['checking', 'savings', 'cash'].includes(a.type))
+    .reduce((s, a) => s + Math.max(0, +a.balance || 0), 0));
+  const split = needsWantsSplit(S, k, memo);
+  const T = totals(S, k, memo);
+  const essential = split.need > 0.005 ? split.need : (T.plan > 0.005 ? T.plan : T.act);
+  const months = essential > 0.005 ? Math.round((liquid / essential) * 10) / 10 : null;
+  return { liquid, essential: r2(essential), months };
+}
+

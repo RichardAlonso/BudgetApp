@@ -98,3 +98,45 @@ export async function decryptBackup(envelope, passphrase) {
   }
   return parsed;
 }
+
+async function deriveBits(pin, salt, iterations) {
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(String(pin || '')),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  return new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    baseKey,
+    256
+  ));
+}
+
+export async function hashPin(pin) {
+  if (!supportsCrypto()) throw new Error('Web Crypto is not available in this context.');
+  const clean = String(pin || '').trim();
+  if (clean.length < 4) throw new Error('PIN must be at least 4 characters.');
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const bits = await deriveBits(clean, salt, KDF_ITERATIONS);
+  return {
+    salt: bytesToB64(salt),
+    hash: bytesToB64(bits),
+    iter: KDF_ITERATIONS,
+    autoLock: true,
+  };
+}
+
+export async function verifyPin(pin, pinLock) {
+  if (!supportsCrypto() || !pinLock?.salt || !pinLock?.hash) return false;
+  const iter = Math.min(2000000, Math.max(10000, Math.round(+pinLock.iter || KDF_ITERATIONS)));
+  const salt = b64ToBytes(pinLock.salt);
+  const expected = b64ToBytes(pinLock.hash);
+  const actual = await deriveBits(String(pin || '').trim(), salt, iter);
+  if (actual.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < actual.length; i++) diff |= actual[i] ^ expected[i];
+  return diff === 0;
+}
+

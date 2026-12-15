@@ -4,7 +4,7 @@ import {
   r2, rcN, sDate, shortF, tc, wkday,
 } from '../i18n.js';
 import {
-  asgOf, catColor, dailyLines, debtStart, ensureMonth, extraChecks, fund, fundStart,
+  asgOf, catColor, dailyLines, debtStart, ensureMonth, envelopeCarry, extraChecks, fund, fundStart,
   goalProgress, hasData, isOccurrencePaid, nEntries, occ, pcName, planned, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
@@ -103,9 +103,14 @@ function expRow(it, T) {
     if (!chips) chips = `<span class="mute" style="font-size:13px">${L('Nothing to assign', 'Nada que asignar')}</span>`;
   }
 
+  const carry = !it.virtual && e.rollover ? envelopeCarry(S, e, k, Store.memo) : 0;
   const cmp = it.covered ? planned(S, e, k, Store.memo) : p;
+  const avail = r2(cmp + carry);
+  if (carry > 0.004) {
+    extra += `<div class="mute" style="font-size:13px;margin-top:6px">🔄 <b class="ok">+${fm(carry)}</b> ${L('rolled over', 'acumulado')} · <b>${fm(avail)}</b> ${L('available', 'disponible')}</div>`;
+  }
   const diff = it.virtual || a == null ? '<span class="mute">—</span>' : (() => {
-    const df = r2(cmp - a);
+    const df = r2(avail - a);
     return Math.abs(df) < 0.005 ? `<span class="mute">${L('On plan', 'Según lo previsto')}</span>` : df > 0 ? `<span class="ok">${fm(df)} ${L('under', 'por debajo')}</span>` : `<span class="bad">${fm(-df)} ${L('over', 'de más')}</span>`;
   })();
 
@@ -115,14 +120,14 @@ function expRow(it, T) {
   const isD = !it.virtual && dailyLines(S, k).includes(e);
   const badges = it.virtual
     ? `<span class="badge acc">${L('Set aside now', 'Apartar ahora')}</span>`
-    : `${isD ? `<span class="badge acc">📅 ${L('Daily', 'Diario')}</span>` : ''}${e.recurring ? `<span class="badge acc">${L('Recurring', 'Recurrente')}</span>` : ''}<span class="badge">${esc(fl)}</span>${['twice_monthly', 'biweekly', 'weekly'].includes(e.freq) ? `<span class="badge">${fm(e.amount)} ${L('each', 'c/u')}</span>` : ''}${paidOccCount ? `<span class="badge acc">${paidOccCount}/${validDates.length} ${L('paid', 'pagado')}</span>` : ''}${it.covered ? `<span class="badge">${L('Paid from last month', 'Pagado del mes anterior')}</span>` : ''}${(e.tags || []).map((t) => `<span class="badge tag"><i class="dot" style="background:${catColor(S, t)}"></i>${esc(tc(t))}</span>`).join('')}`;
+    : `${isD ? `<span class="badge acc">📅 ${L('Daily', 'Diario')}</span>` : ''}${e.rollover ? `<span class="badge acc">🔄 ${L('Rollover', 'Arrastre')}</span>` : ''}${e.recurring ? `<span class="badge acc">${L('Recurring', 'Recurrente')}</span>` : ''}<span class="badge">${esc(fl)}</span>${['twice_monthly', 'biweekly', 'weekly'].includes(e.freq) ? `<span class="badge">${fm(e.amount)} ${L('each', 'c/u')}</span>` : ''}${paidOccCount ? `<span class="badge acc">${paidOccCount}/${validDates.length} ${L('paid', 'pagado')}</span>` : ''}${it.covered ? `<span class="badge">${L('Paid from last month', 'Pagado del mes anterior')}</span>` : ''}${(e.tags || []).map((t) => `<span class="badge tag"><i class="dot" style="background:${catColor(S, t)}"></i>${esc(tc(t))}</span>`).join('')}`;
   const ne = it.virtual ? 0 : nEntries(S, e, k, Store.memo);
 
   return `<tr${it.virtual ? ' class="virt"' : ''}>
     <td><div class="nm">${name}${it.virtual ? '' : `<button class="editb" data-act="edit-exp" data-id="${esc(e.sid)}" aria-label="${L('Edit', 'Editar')} ${esc(e.name)}">${editIcon}${L('Edit', 'Editar')}</button>`}</div><div class="badges">${badges}</div>${extra}${!it.virtual && e.rc && e.rc.length ? `<button class="rcchip" data-act="rcb" data-id="${esc(e.sid)}">🧾 ${rcN(e.rc.length)}</button>` : ''}${!it.virtual && e.notes ? `<div class="mute" style="font-size:13px;margin-top:4px">${esc(e.notes)}</div>` : ''}</td>
     <td>${due}</td>
     <td class="num">${it.covered ? `<span class="mute">${fm(cmp)}</span><div class="mute" style="font-size:12px">${L('from last month', 'del mes anterior')}</div>` : fm(p)}</td>
-    <td class="num">${it.virtual ? '<span class="mute">—</span>' : ne ? `<button class="cell logbtn${a > cmp + 0.004 ? ' over' : ''}" data-act="log" data-id="${esc(e.sid)}" aria-label="${L('Spending log for', 'Registro de')} ${esc(e.name)}">${fm(a)}<small>${ne} ${plural(ne, 'entry', 'entries', 'gasto', 'gastos')}</small></button>` : `<input class="cell${a != null && a > cmp + 0.004 ? ' over' : ''}" type="text" inputmode="decimal" data-actual="${esc(e.sid)}" value="${a == null ? '' : a}" placeholder="—" aria-label="${L('Actual spent on', 'Gastado real en')} ${esc(e.name)}"><button class="link logl" data-act="log" data-id="${esc(e.sid)}">${L('+ Log purchases', '+ Registrar compras')}</button>`}</td>
+    <td class="num">${it.virtual ? '<span class="mute">—</span>' : ne ? `<button class="cell logbtn${a > avail + 0.004 ? ' over' : ''}" data-act="log" data-id="${esc(e.sid)}" aria-label="${L('Spending log for', 'Registro de')} ${esc(e.name)}">${fm(a)}<small>${ne} ${plural(ne, 'entry', 'entries', 'gasto', 'gastos')}</small></button>` : `<input class="cell${a != null && a > avail + 0.004 ? ' over' : ''}" type="text" inputmode="decimal" data-actual="${esc(e.sid)}" value="${a == null ? '' : a}" placeholder="—" aria-label="${L('Actual spent on', 'Gastado real en')} ${esc(e.name)}"><button class="link logl" data-act="log" data-id="${esc(e.sid)}">${L('+ Log purchases', '+ Registrar compras')}</button>`}</td>
     <td class="num">${diff}</td>
     <td>${it.covered ? chips : `<button class="chips" data-act="assign" data-id="${esc(it.key)}" aria-label="${L('Choose paychecks for', 'Elegir cobros para')} ${esc(itName(it))}">${chips}</button>`}</td>
     <td>${it.virtual ? '' : `<input type="checkbox" data-paid="${esc(e.sid)}"${e.paid ? ' checked' : ''} aria-label="${esc(e.name)} ${L('paid', 'pagado')}">`}</td>
@@ -137,6 +142,7 @@ function vExpenses(T) {
   for (const it of T.its) if (!cats.includes(it.e.cat)) cats.push(it.e.cat);
   const active = PlanUI.q || PlanUI.filt !== 'all' || PlanUI.fcat;
   const shown = T.its.filter((it) => matches(it, T));
+  const hasPrev = !!Store.prevWithData(cur);
   const H = [L('Expense', 'Gasto'), L('Due', 'Fecha'), L('Planned', 'Previsto'), L('Actual', 'Real'), L('Difference', 'Diferencia'), L('Paid from', 'Pagado con'), L('Paid', 'Pagado')];
   const secs = cats.map((c) => {
     const its = shown.filter((it) => it.e.cat === c);
@@ -148,7 +154,7 @@ function vExpenses(T) {
   }).join('');
 
   return `${hasData(m) ? '' : emptyCard()}
-    <div class="secthead"><h2>${L('Expenses for', 'Gastos de')} ${kLabel(cur)}</h2><div class="row"><span class="mute">${fm(T.plan)} ${L('planned', 'previsto')} · ${fm(T.act)} ${L('spent', 'gastado')}</span><button class="btn primary" data-act="add-exp">${L('+ Add expense', '+ Añadir gasto')}</button></div></div>
+    <div class="secthead"><h2>${L('Expenses for', 'Gastos de')} ${kLabel(cur)}</h2><div class="row"><span class="mute">${fm(T.plan)} ${L('planned', 'previsto')} · ${fm(T.act)} ${L('spent', 'gastado')}</span>${hasPrev && m.expenses.length ? `<button class="btn small" data-act="autofill-avg">✨ ${L('3-mo avg', 'Media 3m')}</button>` : ''}<button class="btn primary" data-act="add-exp">${L('+ Add expense', '+ Añadir gasto')}</button></div></div>
     <p class="mute" style="margin:0;font-size:14px">${L('Type what you spent in Actual, log itemized purchases with receipts, or log daily spending in Daily. Tap “Paid from” to assign a paycheck.', 'Escribe lo que gastaste en Real, registra compras con recibos o añade gastos diarios en Diario. Toca “Pagado con” para asignar un cobro.')}</p>
     ${lateBox(T)}
     <div class="filters"><input type="search" data-search="1" value="${esc(PlanUI.q)}" placeholder="${L('Search expenses', 'Buscar gastos')}" aria-label="${L('Search expenses', 'Buscar gastos')}"><select data-fcat="1" aria-label="${L('Filter by category', 'Filtrar por categoría')}"><option value="">${L('Any category', 'Cualquier categoría')}</option>${S.settings.categories.map((c) => catOpt(c, PlanUI.fcat)).join('')}</select><div class="fchips" role="group">${Object.entries(filts()).map(([k, l]) => `<button class="fchip" data-filt="${k}" aria-pressed="${PlanUI.filt === k}">${l}</button>`).join('')}</div></div>

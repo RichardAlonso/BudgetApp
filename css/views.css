@@ -1455,3 +1455,77 @@ td .rcchip { margin: 6px 0 0; }
   gap: 10px;
 }
 .bk-enc label { display: grid; gap: 5px; font-weight: 600; font-size: 13.5px; }
+
+/* v3.5: Keyboard shortcuts, 3-mo avg modal, Bills Calendar, Net Worth SVG, Drift, FX converter, Merchant rules, Storage meter, Local PIN lock */
+.kbd-list { display: grid; gap: 8px; margin: 12px 0 16px; }
+.kbd-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--rule); font-size: 14px; }
+.kbd-row kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; padding: 3px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--rule); font-weight: 600; white-space: nowrap; }
+
+.avg-list { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; margin-bottom: 14px; }
+.avg-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--rule); font-size: 14px; cursor: pointer; }
+.avg-row s { color: var(--mute); font-weight: 400; }
+
+.bcal-wrap { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(260px, 1fr); gap: 16px; align-items: start; }
+.bcal-wds { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; font-size: 12px; font-weight: 600; color: var(--mute); margin-bottom: 6px; }
+.bcal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.bcal-pad { min-height: 76px; }
+.bcal-cell { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-height: 76px; padding: 5px; border-radius: 10px; border: 1px solid var(--rule); background: var(--bg); color: var(--ink); text-align: left; cursor: pointer; font: inherit; transition: border-color .15s, background .15s; }
+.bcal-cell:hover { border-color: var(--acc); }
+.bcal-cell.today { border-color: var(--acc); box-shadow: inset 0 0 0 1px var(--acc); }
+.bcal-cell.sel { background: var(--soft); border-color: var(--acc); }
+.bcal-dn { font-size: 12px; font-weight: 700; color: var(--mute); }
+.bcal-cell.today .bcal-dn, .bcal-cell.sel .bcal-dn { color: var(--acc); }
+.bcal-pills { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.bcal-pill { font-size: 10.5px; line-height: 1.25; padding: 2px 4px; border-radius: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bcal-pill.inc { background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--acc); font-weight: 600; }
+.bcal-pill.bill { background: var(--panel); color: var(--ink); border: 1px solid var(--rule); }
+.bcal-pill.bill.paid { opacity: 0.65; text-decoration: line-through; }
+.bcal-pill.bill.over { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); border-color: transparent; font-weight: 600; }
+.bcal-more { font-size: 10px; color: var(--mute); padding-left: 2px; }
+.bcal-bal { font-size: 10px; color: var(--mute); text-align: right; margin-top: auto; font-variant-numeric: tabular-nums; }
+.bcal-bal.bad { color: var(--bad); font-weight: 700; }
+.bcal-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.bcal-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--rule); font-size: 14px; }
+.bcal-item.done { opacity: 0.72; }
+.bcal-item.done b { text-decoration: line-through; }
+.bcal-meta { display: grid; gap: 2px; min-width: 0; }
+.bcal-meta span { font-size: 12px; }
+.bcal-tag { font-size: 12px; font-weight: 600; }
+.bcal-chk { display: flex; align-items: center; cursor: pointer; }
+
+.nw-chart-wrap { width: 100%; margin-top: 8px; }
+.nw-chart-wrap svg { display: block; width: 100%; height: 180px; }
+.nw-pt { cursor: pointer; }
+
+.drift-grid { display: grid; gap: 8px; }
+.drift-row { display: grid; grid-template-columns: minmax(0, 1.2fr) auto auto; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--rule); font-size: 14px; }
+
+.fx-box { padding: 12px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--rule); margin-bottom: 10px; }
+.fx-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.fx-grid label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; }
+.fx-grid input, .fx-grid select { min-height: 38px; padding: 6px 8px; font-size: 14px; }
+
+.mrule-row, .mrule-add { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; margin-top: 6px; }
+.mrule-add { margin-top: 10px; }
+.stor-meter { margin-top: 10px; display: grid; gap: 4px; }
+.pin-setup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; margin-top: 8px; align-items: center; }
+
+.lock-overlay { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 20px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.lock-overlay[hidden] { display: none; }
+.lock-card { width: 100%; max-width: 340px; padding: 26px 24px; border-radius: min(var(--rl), 20px); background: var(--panel); border: 1px solid var(--rule); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18); display: grid; gap: 12px; text-align: center; }
+.lock-ico { font-size: 36px; line-height: 1; }
+.lock-card h2 { margin: 0; font-size: 20px; }
+.lock-card p { margin: 0; font-size: 14px; }
+.lock-card input { text-align: center; font-size: 20px; letter-spacing: 0.25em; padding: 10px 14px; }
+
+@media (max-width: 900px) {
+  .bcal-wrap { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .bcal-cell, .bcal-pad { min-height: 58px; padding: 4px; }
+  .bcal-pill { font-size: 9.5px; }
+  .fx-grid, .pin-setup { grid-template-columns: 1fr; }
+  .drift-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .drift-row > span:nth-child(2) { grid-column: 1 / -1; font-size: 12.5px; }
+}
+
