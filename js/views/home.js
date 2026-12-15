@@ -2,11 +2,11 @@
 import { DAY, GOALS } from '../constants.js';
 import {
   dayN, ds, esc, fm, fmCompact, getCurrentMonthKey, getLang, getToday, getTodayStr, getTodayUTC,
-  kLabel, L, plural, pluralWord, r2, sDate, tc,
+  kLabel, L, moN, plural, pluralWord, r2, sDate, tc,
 } from '../i18n.js';
 import {
   catColor, dailyStatus, daysSinceLastDaily, dcName, dcOf, debtStart, extraChecks, goalProgress, hasData,
-  isOccurrencePaid, limitAlerts, loggingStreak, monthPace, netWorthSummary, pcName, planned, safeToSpend, totals,
+  isOccurrencePaid, limitAlerts, loggingStreak, monthPace, netWorthSummary, pcName, planned, safeToSpend, savingsGoals, totals, weeklyRecap,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { limitMsg } from '../ui/forms.js';
@@ -174,7 +174,7 @@ function dueSoon(T) {
   const t7 = getTodayUTC(now) + 7 * DAY;
   const list = dueSoonList(T);
   return `<section class="soon"><div class="secthead"><h2>${L('Coming up this week', 'Esta semana')}</h2><span class="mute">${L('unpaid bills due by', 'pagos pendientes hasta el')} ${sDate(t7)}</span></div>${list.length
-    ? `<ul class="dated">${list.map((x) => `<li><span class="${x.over ? 'bad' : 'mute'}">${x.over ? L('Overdue', 'Vencido') : sDate(x.d)}</span><span>${esc(x.e.name)}${x.over ? ` <span class="mute">· ${L('was due', 'vencía el')} ${sDate(x.d)}</span>` : ''}</span><span class="num">${fm(x.per)} <button class="btn small" data-act="mark-paid" data-id="${esc(x.e.sid)}"${x.multi ? ` data-date="${x.dStr}"` : ''} style="margin-left:8px">${L('Mark paid', 'Marcar pagado')}</button></span></li>`).join('')}</ul>`
+    ? `<ul class="dated">${list.map((x) => `<li class="soonrow"><span class="sr-when ${x.over ? 'bad' : 'mute'}">${x.over ? L('Overdue', 'Vencido') : sDate(x.d)}</span><span class="sr-name">${esc(x.e.name)}${x.over ? ` <span class="mute">· ${L('was due', 'vencía el')} ${sDate(x.d)}</span>` : ''}</span><span class="sr-amt num">${fm(x.per)}</span><button class="btn small sr-btn" data-act="mark-paid" data-id="${esc(x.e.sid)}"${x.multi ? ` data-date="${x.dStr}"` : ''}>${L('Mark paid', 'Marcar pagado')}</button></li>`).join('')}</ul>`
     : `<p class="mute" style="margin:0">${L('Nothing unpaid is due in the next 7 days.', 'No hay pagos pendientes en los próximos 7 días.')}</p>`}</section>`;
 }
 
@@ -206,6 +206,7 @@ function goalsCard(T) {
         const gs = hasBothSaveGoals
           ? allGs.filter((e) => (k === 'emergency' ? EMERGENCY_RE.test(e.name) : !EMERGENCY_RE.test(e.name)))
           : allGs;
+        if (gs.length) return ''; // shown with progress rings in the Savings goals card
         if (!gs.length) {
           const emptyHint = k === 'emergency'
             ? L('Add a Savings item named “Emergency fund” with a goal amount to track it here.', 'Añade un ahorro llamado “Fondo de emergencia” con una meta para seguirlo aquí.')
@@ -238,7 +239,57 @@ function goalsCard(T) {
     }
     return '';
   }).join('');
+  if (!out) return '';
   return `<section class="goals"><div class="secthead"><h2>${L('Your goals', 'Tus metas')}</h2><button class="btn small ghost" data-act="settings-budget">${L('Change', 'Cambiar')}</button></div><ul>${out}</ul></section>`;
+}
+
+/* Weekly recap: shown Sunday and Monday for the 7 days ending yesterday; dismissible per week */
+export function weeklyRecapCard() {
+  const S = Store.S;
+  if (S.example) return '';
+  const now = getToday();
+  if (![0, 1].includes(now.getDay())) return '';
+  const R = weeklyRecap(S, now);
+  if (!R || S.settings.recapSeen === R.id) return '';
+  const sk = loggingStreak(S, now);
+  const dc = R.topCat ? dcOf(S, R.topCat) : null;
+  const change = R.change == null ? ''
+    : R.change <= -1 ? `<span class="ok">▼ ${L('{pct}% less than the week before', '{pct}% menos que la semana anterior', { pct: Math.abs(R.change) })}</span>`
+      : R.change >= 1 ? `<span class="warn">▲ ${L('{pct}% more than the week before', '{pct}% más que la semana anterior', { pct: R.change })}</span>`
+        : `<span class="mute">${L('About the same as the week before', 'Casi igual que la semana anterior')}</span>`;
+  const stats = [
+    `<div><b>${fm(R.spent)}</b><span>${L('spent', 'gastado')}</span></div>`,
+    `<div><b>${R.daysLogged}/7</b><span>${L('days logged', 'días registrados')}</span></div>`,
+    `<div><b>${R.billsPaid}</b><span>${R.billsPaid === 1 ? L('bill paid', 'pago hecho') : L('bills paid', 'pagos hechos')}</span></div>`,
+    sk.days >= 2 ? `<div><b>🔥 ${sk.days}</b><span>${L('day streak', 'días de racha')}</span></div>` : '',
+  ].join('');
+  return `<section class="recap rise" aria-label="${L('Your week', 'Tu semana')}">
+    <div class="secthead"><h2>📅 ${L('Your week', 'Tu semana')} <span class="mute">${sDate(R.from)} – ${sDate(R.to)}</span></h2><button class="btn small ghost" data-act="recap-dismiss" data-id="${esc(R.id)}">${L('Dismiss', 'Cerrar')}</button></div>
+    <div class="recap-stats">${stats}</div>
+    <p class="mute">${[change, dc ? L('Most went to {cat} ({amt})', 'Lo que más: {cat} ({amt})', { cat: `${esc(dc.emoji)} ${esc(dcName(dc, getLang()))}`, amt: fm(R.topAmt) }) : ''].filter(Boolean).join(' · ')}</p>
+  </section>`;
+}
+
+/* Savings goals with progress rings and months to go */
+function ring(pct, color) {
+  const r = 26;
+  const c = 2 * Math.PI * r;
+  return `<svg class="gring" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="${r}" class="gring-bg"/><circle cx="32" cy="32" r="${r}" class="gring-fg" style="stroke:${color};stroke-dasharray:${((pct / 100) * c).toFixed(2)} ${c.toFixed(2)}"/></svg><span class="gring-pct">${Math.round(pct)}%</span>`;
+}
+
+export function savingsGoalsCard() {
+  const S = Store.S;
+  const goals = savingsGoals(S, Store.cur, Store.memo);
+  if (!goals.length) return '';
+  return `<section class="sgoals rise" aria-label="${L('Savings goals', 'Metas de ahorro')}">
+    <div class="secthead"><h2>🎯 ${L('Savings goals', 'Metas de ahorro')}</h2><button class="btn small ghost" data-act="add-exp" data-cat="Savings">+ ${L('Goal', 'Meta')}</button></div>
+    <ul>${goals.map((g) => `<li>
+      <div class="gring-wrap">${ring(g.pct, catColor(S, g.cat))}</div>
+      <div class="sg-txt"><b>${esc(g.name)}</b><span class="mute">${fm(g.saved)} ${L('of', 'de')} ${fm(g.target)}</span>
+        <span class="sg-eta${g.monthsLeft === 0 ? ' ok' : ''}">${g.monthsLeft === 0 ? '🎉 ' + L('Goal reached!', '¡Meta lograda!') : g.monthsLeft == null ? L('Set a monthly amount to see when you’ll get there', 'Pon un monto mensual para ver cuándo lo lograrás') : L('About {m} to go at {amt}/month', 'Unos {m} más a {amt}/mes', { m: moN(g.monthsLeft), amt: fm(g.monthly) })}</span></div>
+      <button class="btn small" data-act="edit-exp" data-id="${esc(g.sid)}">${L('Edit', 'Editar')}</button>
+    </li>`).join('')}</ul>
+  </section>`;
 }
 
 function dailyCard() {
@@ -328,8 +379,9 @@ export function vHome() {
     || `<li class="mute" style="display:block">${L('No bills have due dates this month.', 'Ningún pago tiene fecha este mes.')}</li>`;
   const npc = T.pcs.filter((p) => !p.carry).length;
 
-  return `${greetingCard(T)}${catchUpCard()}
+  return `${greetingCard(T)}${weeklyRecapCard()}${catchUpCard()}
     ${safeToSpendCard()}
+    ${savingsGoalsCard()}
     <section class="hero rise">
       <div><p class="kicker">${L_ < -0.005 ? L('Over plan', 'Por encima del plan') : L('Left to assign', 'Por asignar')} · ${kLabel(cur)}</p><div class="big${L_ < -0.005 ? ' neg' : ''}">${fm(Math.abs(L_))}</div><p class="say">${Math.abs(L_) < 0.005 ? say : `<b class="mv">${fm(Math.abs(L_))}</b> ${say}`}</p></div>
       <div class="figs">

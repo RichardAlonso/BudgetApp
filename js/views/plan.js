@@ -14,6 +14,7 @@ export const PlanUI = {
   q: '',
   filt: 'all',
   fcat: '',
+  open: new Set(), // expense rows expanded on phones
 };
 
 const itName = (it) => (it.virtual ? `${it.e.name} ${L('for', 'para')} ${mName(kp(it.nk)[1])}` : it.e.name);
@@ -123,8 +124,20 @@ function expRow(it, T) {
     : `${isD ? `<span class="badge acc">📅 ${L('Daily', 'Diario')}</span>` : ''}${e.rollover ? `<span class="badge acc">🔄 ${L('Rollover', 'Arrastre')}</span>` : ''}${e.recurring ? `<span class="badge acc">${L('Recurring', 'Recurrente')}</span>` : ''}<span class="badge">${esc(fl)}</span>${['twice_monthly', 'biweekly', 'weekly'].includes(e.freq) ? `<span class="badge">${fm(e.amount)} ${L('each', 'c/u')}</span>` : ''}${paidOccCount ? `<span class="badge acc">${paidOccCount}/${validDates.length} ${L('paid', 'pagado')}</span>` : ''}${it.covered ? `<span class="badge">${L('Paid from last month', 'Pagado del mes anterior')}</span>` : ''}${(e.tags || []).map((t) => `<span class="badge tag"><i class="dot" style="background:${catColor(S, t)}"></i>${esc(tc(t))}</span>`).join('')}`;
   const ne = it.virtual ? 0 : nEntries(S, e, k, Store.memo);
 
-  return `<tr${it.virtual ? ' class="virt"' : ''}>
-    <td><div class="nm">${name}${it.virtual ? '' : `<button class="editb" data-act="edit-exp" data-id="${esc(e.sid)}" aria-label="${L('Edit', 'Editar')} ${esc(e.name)}">${editIcon}${L('Edit', 'Editar')}</button>`}</div><div class="badges">${badges}</div>${extra}${!it.virtual && e.rc && e.rc.length ? `<button class="rcchip" data-act="rcb" data-id="${esc(e.sid)}">🧾 ${rcN(e.rc.length)}</button>` : ''}${!it.virtual && e.notes ? `<div class="mute" style="font-size:13px;margin-top:4px">${esc(e.notes)}</div>` : ''}</td>
+  /* Phone summary: one line (due · spent of planned · paid) with a Details toggle; desktop hides it */
+  const open = PlanUI.open.has(it.key);
+  const spentNow = a == null ? 0 : a;
+  const pctSpent = avail > 0 ? Math.min(100, (spentNow / avail) * 100) : 0;
+  const overNow = a != null && a > avail + 0.004;
+  const dueShort = it.virtual ? (it.dates[0] ? sDate(it.dates[0]) : '') : validDates.length ? validDates.map(sDate).join(', ') : '';
+  const xsum = `<div class="xsum">
+      <div class="xsum-line"><span class="mute">${dueShort ? esc(dueShort) : L('No due date', 'Sin fecha')}</span><span class="xsum-amt${overNow ? ' bad' : ''}">${a == null ? fm(cmp) : `${fm(spentNow)} <span class="mute">/ ${fm(avail)}</span>`}</span>${it.virtual ? '' : `<label class="xsum-paid"><input type="checkbox" data-paid="${esc(e.sid)}"${e.paid ? ' checked' : ''} aria-label="${esc(e.name)} ${L('paid', 'pagado')}"><span>${L('Paid', 'Pagado')}</span></label>`}</div>
+      ${a != null && !it.virtual ? `<div class="track xsum-bar"><i style="width:${pctSpent}%;background:${overNow ? 'var(--bad)' : catColor(S, e.cat)}"></i></div>` : ''}
+      <button type="button" class="link xsum-tog" data-act="xtoggle" data-id="${esc(it.key)}" aria-expanded="${open}">${open ? L('Hide details', 'Ocultar detalles') : L('Details', 'Detalles')} <span aria-hidden="true">${open ? '▴' : '▾'}</span></button>
+    </div>`;
+
+  return `<tr class="xr${it.virtual ? ' virt' : ''}${open ? ' open' : ''}">
+    <td><div class="nm">${name}${it.virtual ? '' : `<button class="editb" data-act="edit-exp" data-id="${esc(e.sid)}" aria-label="${L('Edit', 'Editar')} ${esc(e.name)}">${editIcon}${L('Edit', 'Editar')}</button>`}</div>${xsum}<div class="badges">${badges}</div>${extra}${!it.virtual && e.rc && e.rc.length ? `<button class="rcchip" data-act="rcb" data-id="${esc(e.sid)}">🧾 ${rcN(e.rc.length)}</button>` : ''}${!it.virtual && e.notes ? `<div class="mute" style="font-size:13px;margin-top:4px">${esc(e.notes)}</div>` : ''}</td>
     <td>${due}</td>
     <td class="num">${it.covered ? `<span class="mute">${fm(cmp)}</span><div class="mute" style="font-size:12px">${L('from last month', 'del mes anterior')}</div>` : fm(p)}</td>
     <td class="num">${it.virtual ? '<span class="mute">—</span>' : ne ? `<button class="cell logbtn${a > avail + 0.004 ? ' over' : ''}" data-act="log" data-id="${esc(e.sid)}" aria-label="${L('Spending log for', 'Registro de')} ${esc(e.name)}">${fm(a)}<small>${ne} ${plural(ne, 'entry', 'entries', 'gasto', 'gastos')}</small></button>` : `<input class="cell${a != null && a > avail + 0.004 ? ' over' : ''}" type="text" inputmode="decimal" data-actual="${esc(e.sid)}" value="${a == null ? '' : a}" placeholder="—" aria-label="${L('Actual spent on', 'Gastado real en')} ${esc(e.name)}"><button class="link logl" data-act="log" data-id="${esc(e.sid)}">${L('+ Log purchases', '+ Registrar compras')}</button>`}</td>

@@ -1260,3 +1260,97 @@ export function emergencyRunway(S, k, memo = {}) {
   return { liquid, essential: r2(essential), months };
 }
 
+
+/* Savings goals (expenses with a goal amount) with progress, monthly pace and months to go */
+export const GOAL_MILESTONES = [25, 50, 75, 100];
+
+export function savingsGoals(S, k, memo = {}) {
+  const m = S.months[k];
+  if (!m) return [];
+  return m.expenses
+    .filter((e) => +e.goalTarget > 0)
+    .map((e) => {
+      const target = +e.goalTarget;
+      const saved = goalProgress(S, e, k, memo);
+      const monthly = planned(S, e, k, memo);
+      const rest = r2(target - saved);
+      return {
+        sid: e.sid,
+        name: e.name,
+        cat: e.cat,
+        target,
+        saved,
+        pct: Math.max(0, Math.min(100, (saved / target) * 100)),
+        monthly,
+        monthsLeft: rest <= 0 ? 0 : monthly > 0 ? Math.ceil(rest / monthly) : null,
+      };
+    });
+}
+
+/* Milestones newly reached since last time: returns [{ sid, name, m }] using the highest one crossed */
+export function newMilestones(goals, seen = {}) {
+  const out = [];
+  for (const g of goals) {
+    const hit = GOAL_MILESTONES.filter((x) => g.pct >= x - 1e-9).pop() || 0;
+    if (hit > (+seen[g.sid] || 0)) out.push({ sid: g.sid, name: g.name, m: hit });
+  }
+  return out;
+}
+
+/* Unpaid bill occurrences that are due today or overdue in month k (for the app icon badge) */
+export function billsDueNow(T, now = getToday()) {
+  const t0 = getTodayUTC(now);
+  let n = 0;
+  for (const it of T.its) {
+    if (it.virtual || it.e.paid) continue;
+    for (const d of it.dates) if (d != null && d <= t0 && !isOccurrencePaid(it.e, ds(d))) n++;
+  }
+  return n;
+}
+
+/* Weekly recap for the 7 days ending yesterday, compared with the 7 days before.
+   Returns null when there is nothing to report. id identifies the week (its first day). */
+export function weeklyRecap(S, now = getToday()) {
+  const t0 = getTodayUTC(now);
+  const start = t0 - 7 * DAY;
+  const prevStart = start - 7 * DAY;
+  const inRange = (d, a, b) => d >= ds(a) && d < ds(b);
+  let spent = 0;
+  let prev = 0;
+  const days = new Set();
+  const byCat = {};
+  for (const m of Object.values(S.months || {})) {
+    for (const x of m.daily || []) {
+      if (!x || !x.date) continue;
+      const amt = +x.amt || 0;
+      if (inRange(x.date, start, t0)) {
+        spent += amt;
+        days.add(x.date);
+        byCat[x.cat] = (byCat[x.cat] || 0) + amt;
+      } else if (inRange(x.date, prevStart, start)) prev += amt;
+    }
+  }
+  let billsPaid = 0;
+  const keys = new Set([ds(start).slice(0, 7), ds(t0 - DAY).slice(0, 7)]);
+  for (const k of keys) {
+    if (!S.months[k]) continue;
+    for (const it of totals(S, k, {}).its) {
+      if (it.virtual) continue;
+      for (const d of it.dates) if (d != null && d >= start && d < t0 && isOccurrencePaid(it.e, ds(d))) billsPaid++;
+    }
+  }
+  if (!days.size && !billsPaid) return null;
+  const top = Object.entries(byCat).sort((a, b) => b[1] - a[1])[0] || null;
+  return {
+    id: ds(start),
+    from: start,
+    to: t0 - DAY,
+    spent: r2(spent),
+    prev: r2(prev),
+    change: prev > 0 ? Math.round(((spent - prev) / prev) * 100) : null,
+    daysLogged: days.size,
+    topCat: top ? top[0] : null,
+    topAmt: top ? r2(top[1]) : 0,
+    billsPaid,
+  };
+}
