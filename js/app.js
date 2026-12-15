@@ -1,6 +1,7 @@
 /* Main application coordinator: chrome, 5-hub + mobile bottom nav, URL shortcuts & Web Share Target, events, midnight watcher, SW updates */
-import { DAY, LANGUAGES } from './constants.js';
+import { DAY, HUB_KEYS, LANGUAGES } from './constants.js';
 import { exportBillsICS, exportModal, importModal, openBackup, saveBackup, summaryModal } from './backup.js';
+import { verifyPin } from './crypto.js';
 import { guessDailyCategory } from './csv.js';
 import { feedbackModal, flushFeedbackQueue } from './feedback.js';
 import {
@@ -13,15 +14,15 @@ import {
 import { rcGC, rcHydrate, rcSave, rcViewer } from './receipts.js';
 import { seed } from './seed.js';
 import { Store } from './storage.js';
-import { disconnectCharts, drawCF, drawSankey, wireMoneyBar, wireReportsChart } from './ui/charts.js';
+import { disconnectCharts, drawCF, drawNetWorth, drawSankey, wireMoneyBar, wireReportsChart } from './ui/charts.js';
 import {
-  accountModal, applyLook, assignModal, carryOver, catchUpModal, dailyModal, delDaily, expenseModal, incomeModal,
+  accountModal, applyLook, assignModal, autoFillAvgModal, carryOver, catchUpModal, dailyModal, delDaily, expenseModal, incomeModal,
   linkText, logModal, makeFav, parseAmountField, registerSettingsHooks, settingsModal, useFav, wrapUpModal,
 } from './ui/forms.js';
-import { closeModal } from './ui/modal.js';
+import { closeModal, openModal } from './ui/modal.js';
 import { isOnboardingOpen, onboarding } from './ui/onboarding.js';
 import { DailyUI, vDaily, wireDaily } from './views/daily.js';
-import { DebtSimUI, extraVals, getDebtRows, renderDebtSimSummary, vForecast, whatIf } from './views/forecast.js';
+import { BillCalUI, DebtSimUI, extraVals, getDebtRows, renderDebtSimSummary, vForecast, whatIf } from './views/forecast.js';
 import { vHome } from './views/home.js';
 import { InsightsUI, vInsights } from './views/insights.js';
 import { moveAlloc, PlanUI, vPlan } from './views/plan.js';
@@ -43,6 +44,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 registerSettingsHooks({
   onRunSetup: () => onboarding(),
+  onLockNow: () => showLockScreen(),
   getInstEvt: () => instEvt,
   clearInstEvt: () => { instEvt = null; },
   isHosted: () => HOSTED,
@@ -281,6 +283,9 @@ function renderHeader(T) {
   $('#moreBtn').setAttribute('aria-label', L('More actions', 'Más acciones'));
 
   $('#moreMenu').innerHTML = `
+    <button type="button" data-act="undo"${Store.canUndo() ? '' : ' disabled'}>↶ ${L('Undo', 'Deshacer')}${Store.canUndo() ? ` (${Store.undoStack.length})` : ''}</button>
+    <button type="button" data-act="redo"${Store.canRedo() ? '' : ' disabled'}>↷ ${L('Redo', 'Rehacer')}${Store.canRedo() ? ` (${Store.redoStack.length})` : ''}</button>
+    <hr>
     <button type="button" data-act="wrap-up"${prev ? '' : ' disabled'}>✨ ${L('Kick off {m}', 'Preparar {m}', { m: kLabel(cur) })}</button>
     <button type="button" data-act="catch-up">🌿 ${L('Catch up from today', 'Ponerse al día desde hoy')}</button>
     <button type="button" data-act="carry"${prev ? '' : ' disabled'}>↻ ${L('Quick carry over', 'Copiar recurrentes')}</button>
@@ -293,8 +298,10 @@ function renderHeader(T) {
     <button type="button" data-act="open-backup">📂 ${L('Open / restore', 'Abrir / restaurar')}</button>
     <hr>
     <button type="button" data-act="export-csv">⬇ ${L('Export CSV', 'Exportar CSV')}</button>
-    <button type="button" data-act="import-csv">⬆ ${L('Import CSV', 'Importar CSV')}</button>
+    <button type="button" data-act="import-csv">⬆ ${L('Import statement / CSV', 'Importar extracto / CSV')}</button>
     <hr>
+    ${S.settings.pinLock ? `<button type="button" data-act="lock-now">🔒 ${L('Lock app', 'Bloquear app')}</button>` : ''}
+    <button type="button" data-act="shortcuts">⌨ ${L('Keyboard shortcuts', 'Atajos de teclado')}</button>
     <button type="button" data-act="feedback">💬 ${L('Send feedback', 'Enviar comentarios')}</button>`;
 
   /* 5-Hub Desktop Tabs */
@@ -344,7 +351,7 @@ function render(reason = 'render') {
   if (hub === 'home') wireMoneyBar(main);
   if (hub === 'daily') wireDaily();
   if (hub === 'forecast' && Store.S.settings.forecastSub === 'cashflow') drawCF();
-  if (hub === 'insights') { wireReportsChart(main); drawSankey(main); }
+  if (hub === 'insights') { wireReportsChart(main); drawSankey(main); drawNetWorth(main); }
   labelStackedTables(main);
 
   if (fk) {
@@ -483,6 +490,11 @@ document.addEventListener('click', (ev) => {
     case 'export-ics': exportBillsICS(3); break;
     case 'export-csv': exportModal(); break;
     case 'import-csv': importModal(); break;
+    case 'undo': Store.undo(); break;
+    case 'redo': Store.redo(); break;
+    case 'shortcuts': shortcutsModal(); break;
+    case 'lock-now': showLockScreen(); break;
+    case 'autofill-avg': autoFillAvgModal(); break;
     case 'feedback': feedbackModal(); break;
     case 'save-backup': saveBackup(); break;
     case 'merge-backup': openBackup('merge'); break;
@@ -536,6 +548,13 @@ document.addEventListener('click', (ev) => {
       document.getElementById('daypanel')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
       break;
     }
+    case 'bcal-day':
+      BillCalUI.selDay = id;
+      render();
+      if (matchMedia('(max-width:900px)').matches) {
+        document.getElementById('bcalDetail')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      }
+      break;
     case 'donlyrc': DailyUI.onlyRc = !DailyUI.onlyRc; render(); break;
     case 'dsearchall': DailyUI.searchAll = !DailyUI.searchAll; render(); break;
     case 'dclear': DailyUI.q = ''; DailyUI.onlyRc = false; DailyUI.searchAll = false; DailyUI.calCat = ''; render(); break;
@@ -663,6 +682,25 @@ $('#main').addEventListener('change', async (ev) => {
     if (!e.paid) delete e.paidDates;
     if (e.paid && actv(Store.S, e, Store.cur, Store.memo) == null) e.actual = planned(Store.S, e, Store.cur, Store.memo);
     Store.commit();
+  } else if (t.dataset.bcalPaid != null) {
+    const e = m.expenses.find((x) => x.sid === t.dataset.bcalPaid);
+    if (!e) return;
+    const dStr = t.dataset.bcalDate;
+    const multi = t.dataset.bcalMulti === '1';
+    Store.checkpoint();
+    if (multi && dStr) {
+      const valid = expDates(e, Store.cur).filter((d) => d != null).map(ds);
+      const set = new Set(e.paid ? valid : (Array.isArray(e.paidDates) ? e.paidDates : []));
+      if (t.checked) set.add(dStr);
+      else set.delete(dStr);
+      e.paidDates = [...set];
+      e.paid = valid.length > 0 && valid.every((d) => set.has(d));
+    } else {
+      e.paid = t.checked;
+      if (!e.paid) delete e.paidDates;
+      if (e.paid && actv(Store.S, e, Store.cur, Store.memo) == null) e.actual = planned(Store.S, e, Store.cur, Store.memo);
+    }
+    Store.commit();
   } else if (t.dataset.ovr != null) {
     const key = t.dataset.ovr;
     const inc = m.incomes.find((i) => key.startsWith(i.sid + '#'));
@@ -743,7 +781,25 @@ $('#main').addEventListener('input', (ev) => {
   }
 });
 
-/* Accessible keyboard navigation: ARIA tablist Left/Right arrows + Calendar day arrows */
+function shortcutsModal() {
+  const rows = [
+    ['Ctrl / ⌘ + Z', L('Undo last change', 'Deshacer último cambio')],
+    ['Ctrl / ⌘ + Shift + Z', L('Redo change', 'Rehacer cambio')],
+    ['N', L('Add a daily expense', 'Añadir un gasto diario')],
+    ['/', L('Focus search', 'Enfocar búsqueda')],
+    ['[  /  ]', L('Previous / next month', 'Mes anterior / siguiente')],
+    ['1 – 5', L('Switch main tabs', 'Cambiar de pestaña')],
+    ['?', L('Show keyboard shortcuts', 'Mostrar atajos de teclado')],
+  ];
+  openModal(
+    `<h2 id="dlgTitle">⌨ ${L('Keyboard shortcuts', 'Atajos de teclado')}</h2>
+     <div class="kbd-list">${rows.map(([k, desc]) => `<div class="kbd-row"><kbd>${esc(k)}</kbd><span>${desc}</span></div>`).join('')}</div>
+     <div class="actions"><span class="sp"></span><button class="btn primary" data-close>${L('Done', 'Listo')}</button></div>`,
+    () => {}
+  );
+}
+
+/* Accessible keyboard navigation + global power-user shortcuts */
 document.addEventListener('keydown', (ev) => {
   const tab = ev.target.closest && ev.target.closest('[role=tab]');
   if (tab && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
@@ -760,14 +816,67 @@ document.addEventListener('keydown', (ev) => {
   const c = ev.target.closest && ev.target.closest('[data-act=day]');
   if (c) {
     const mv = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[ev.key];
-    if (!mv) return;
-    const t = pd(c.dataset.id) + mv * DAY;
-    const k = ds(t);
-    if (k.slice(0, 7) !== Store.cur) return;
+    if (mv) {
+      const t = pd(c.dataset.id) + mv * DAY;
+      const k = ds(t);
+      if (k.slice(0, 7) !== Store.cur) return;
+      ev.preventDefault();
+      DailyUI.selDay = k;
+      render();
+      document.querySelector(`[data-act=day][data-id="${k}"]`)?.focus();
+      return;
+    }
+  }
+
+  // Skip global shortcuts when typing, in a modal, onboarding, or lock screen
+  const tag = ev.target?.tagName;
+  const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ev.target?.isContentEditable;
+  const blocked = !$('#modal').hidden || isOnboardingOpen() || (document.getElementById('lockScreen') && !document.getElementById('lockScreen').hidden);
+  if (blocked) return;
+
+  const mod = ev.metaKey || ev.ctrlKey;
+  if (mod && !ev.altKey) {
+    const k = ev.key.toLowerCase();
+    if (!typing && k === 'z' && !ev.shiftKey) {
+      ev.preventDefault();
+      Store.undo();
+      return;
+    }
+    if (!typing && ((k === 'z' && ev.shiftKey) || (k === 'y' && !ev.shiftKey))) {
+      ev.preventDefault();
+      Store.redo();
+      return;
+    }
+    return;
+  }
+  if (typing || ev.altKey) return;
+
+  if (ev.key === 'n' || ev.key === 'N') {
     ev.preventDefault();
-    DailyUI.selDay = k;
-    render();
-    document.querySelector(`[data-act=day][data-id="${k}"]`)?.focus();
+    dailyModal();
+  } else if (ev.key === '/') {
+    ev.preventDefault();
+    let inp = document.querySelector('[data-dsearch],[data-search]');
+    if (!inp) {
+      Store.setHub('daily');
+      inp = document.querySelector('[data-dsearch]');
+    }
+    inp?.focus();
+  } else if (ev.key === '[') {
+    ev.preventDefault();
+    Store.go(addM(Store.cur, -1));
+  } else if (ev.key === ']') {
+    ev.preventDefault();
+    Store.go(addM(Store.cur, 1));
+  } else if (ev.key === '?') {
+    ev.preventDefault();
+    shortcutsModal();
+  } else if (ev.key >= '1' && ev.key <= '5') {
+    const targetHub = HUB_KEYS[Number(ev.key) - 1];
+    if (targetHub) {
+      ev.preventDefault();
+      Store.setHub(targetHub);
+    }
   }
 });
 
@@ -869,10 +978,49 @@ async function handleLaunchIntents() {
   if (rc.length) showToast(L('Receipt attached! Enter the amount and save.', '¡Recibo adjuntado! Escribe el monto y guarda.'));
 }
 
+function showLockScreen() {
+  const pl = Store.S.settings.pinLock;
+  const el = document.getElementById('lockScreen');
+  if (!pl || !el) return;
+  closeModal();
+  el.hidden = false;
+  el.innerHTML = `<form class="lock-card" id="lockForm" novalidate>
+    <div class="lock-ico" aria-hidden="true">🔐</div>
+    <h2>${L('Budget is locked', 'El presupuesto está bloqueado')}</h2>
+    <p class="mute">${L('Enter your local PIN to unlock.', 'Introduce tu PIN local para desbloquear.')}</p>
+    <input id="lockPin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••" autofocus>
+    <p id="lockErr" class="bad" hidden style="margin:0;font-size:13.5px"></p>
+    <button type="submit" class="btn primary" style="width:100%">${L('Unlock', 'Desbloquear')}</button>
+  </form>`;
+  const inp = el.querySelector('#lockPin');
+  const err = el.querySelector('#lockErr');
+  setTimeout(() => inp?.focus(), 30);
+  el.querySelector('#lockForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const ok = await verifyPin(inp.value, Store.S.settings.pinLock);
+    if (ok) {
+      el.hidden = true;
+      el.innerHTML = '';
+    } else {
+      err.textContent = L('Incorrect PIN. Try again.', 'PIN incorrecto. Inténtalo de nuevo.');
+      err.hidden = false;
+      inp.value = '';
+      inp.focus();
+    }
+  };
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && Store.S.settings.pinLock?.autoLock) {
+    showLockScreen();
+  }
+});
+
 /* Boot */
 setLocale(Store.S.settings);
 applyLook();
 render();
+if (Store.S.settings.pinLock) showLockScreen();
 setTimeout(() => rcGC().catch(() => {}), 4000);
 setTimeout(() => flushFeedbackQueue().catch(() => {}), 5000);
 window.addEventListener('online', () => { flushFeedbackQueue().catch(() => {}); });

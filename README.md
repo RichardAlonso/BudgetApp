@@ -1,8 +1,8 @@
 # Monthly Budget Planner
 
-A calm, offline-first household budget planner with paycheck envelopes, daily-spending calendar & search, refunds & split transactions, live merchant autocomplete, spending pace markers, bank CSV statement import, receipt storage, cash-flow forecasting & interactive Sankey flow diagram, Avalanche/Snowball debt simulator, passphrase-encrypted backups, 5 languages (English, Spanish, Russian, French, Portuguese), and 12 currencies (USD, EUR, RUB, GBP, MXN, BRL, CAD, CHF, PLN, UAH, COP, ARS). Built with zero-build standard ES modules and ready for GitHub Pages.
+A calm, 100% local, offline-first household budget planner with paycheck envelopes, per-line envelope rollover, 3-month average auto-fill, visual Bills & Paychecks calendar, daily-spending calendar & search, foreign-currency conversion, refunds & split transactions, live merchant autocomplete & custom auto-category rules, spending pace markers, bank CSV/OFX/QFX/QIF statement import, receipt storage & pruning, cash-flow forecasting, interactive Sankey & Net Worth SVG charts, Emergency Fund Runway, Avalanche/Snowball debt simulator, multi-step Undo/Redo & keyboard shortcuts, optional local PIN lock, passphrase-encrypted backups, 5 languages (English, Spanish, Russian, French, Portuguese), and 12 currencies (USD, EUR, RUB, GBP, MXN, BRL, CAD, CHF, PLN, UAH, COP, ARS). Built with zero-build standard ES modules and ready for GitHub Pages.
 
-All data stays locally on your device (with a clean `StorageAdapter` boundary in `js/storage.js` ready for future sync).
+All data stays locally on your device — zero servers, zero tracking, zero sync required.
 
 ## Deploy free on GitHub Pages
 
@@ -19,10 +19,10 @@ Because the app uses native ES modules and a Service Worker, serve it over HTTP 
 python3 -m http.server 8080
 ```
 
-Run the zero-dependency financial math & CSV unit tests with Node.js:
+Run the zero-dependency unit, i18n, OFX/CSV, and crypto test suite with Node.js:
 
 ```bash
-node --test tests/math.test.mjs
+node --test tests/*.test.mjs
 ```
 
 ## Install on a phone

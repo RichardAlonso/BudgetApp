@@ -1,14 +1,16 @@
 /* Interactive charts: Cash Flow SVG touch/pointer scrubber, Money Bar inspector, Reports selector, Cash-Flow Sankey */
-import { esc, fm, fmCompact, getLang, kp, L, mShort, r2, sDate, tc } from '../i18n.js';
+import { esc, fm, fmCompact, getLang, kp, kShort, L, mShort, r2, sDate, tc } from '../i18n.js';
 import { cashflow, cfStart, sankeyData } from '../math.js';
 import { Store } from '../storage.js';
 
 let cfRO = null;
 let skRO = null;
+let nwRO = null;
 
 export function disconnectCharts() {
   if (cfRO) { cfRO.disconnect(); cfRO = null; }
   if (skRO) { skRO.disconnect(); skRO = null; }
+  if (nwRO) { nwRO.disconnect(); nwRO = null; }
 }
 
 /* Interactive Cash Flow SVG with hover/touch day scrubbing */
@@ -370,3 +372,108 @@ export function drawSankey(root) {
   renderSvg();
   setReadout(null);
 }
+
+/* Interactive Net Worth SVG trend line/area chart (Assets, Liabilities, Net Worth over last 12 snapshots) */
+export function drawNetWorth(root) {
+  const svg = root.querySelector('#nwSvg');
+  const readout = root.querySelector('#nwReadout');
+  if (!svg) return;
+  const hist = Object.entries(Store.S.settings.netWorthHistory || {})
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .slice(-12)
+    .map(([k, v]) => ({ k, net: r2(v.net || 0), assets: r2(v.assets || 0), liabilities: r2(v.liabilities || 0) }));
+  if (!hist.length) return;
+
+  let activeIdx = hist.length - 1;
+
+  const setReadout = (idx) => {
+    if (!readout) return;
+    const pt = hist[idx] || hist[hist.length - 1];
+    readout.innerHTML = `<span><b>${esc(kShort(pt.k))}</b></span>
+      <span>${L('Net', 'Neto')} <b class="mv ${pt.net < 0 ? 'bad' : 'ok'}">${fm(pt.net)}</b> · ${L('Assets', 'Activos')} <b class="mv">${fm(pt.assets)}</b> · ${L('Liabilities', 'Pasivos')} <b class="mv">${fm(pt.liabilities)}</b></span>`;
+  };
+
+  const renderSvg = () => {
+    const W = Math.max(280, Math.round(svg.clientWidth || 420));
+    const H = 180;
+    const padL = 54;
+    const padR = 14;
+    const padT = 14;
+    const padB = 26;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.style.height = `${H}px`;
+
+    const allVals = hist.flatMap((p) => [p.net, p.assets, -p.liabilities, 0]);
+    let lo = Math.min(...allVals);
+    let hi = Math.max(...allVals);
+    if (hi - lo < 1) { hi += 100; lo = Math.min(0, lo - 10); }
+    const padSpan = (hi - lo) * 0.08;
+    lo -= padSpan;
+    hi += padSpan;
+
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const xAt = (i) => (hist.length === 1 ? padL + plotW / 2 : padL + (i / (hist.length - 1)) * plotW);
+    const yAt = (v) => padT + ((hi - v) / (hi - lo)) * plotH;
+    const y0 = yAt(0);
+
+    const poly = (fn) => hist.map((p, i) => `${xAt(i).toFixed(1)},${yAt(fn(p)).toFixed(1)}`).join(' ');
+    const netPts = hist.map((p, i) => [xAt(i), yAt(p.net)]);
+    const areaD = hist.length > 1
+      ? `M${netPts[0][0].toFixed(1)},${y0.toFixed(1)} `
+        + netPts.map(([x, y]) => `L${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
+        + ` L${netPts[netPts.length - 1][0].toFixed(1)},${y0.toFixed(1)} Z`
+      : '';
+
+    const ticks = [hi - padSpan, 0, lo + padSpan].filter((v, i, a) => i === 0 || Math.abs(v - a[i - 1]) > (hi - lo) * 0.15);
+    const grid = ticks.map((v) => {
+      const y = yAt(v);
+      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--rule)" stroke-dasharray="${v === 0 ? '' : '3 3'}" stroke-width="1"/>
+        <text class="mv-svg" x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="var(--mute)">${fmCompact(v)}</text>`;
+    }).join('');
+
+    const stepX = hist.length > 6 ? 2 : 1;
+    const xLabels = hist.map((p, i) => {
+      if (i !== hist.length - 1 && i % stepX !== 0) return '';
+      return `<text x="${xAt(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10.5" fill="var(--mute)">${esc(kShort(p.k))}</text>`;
+    }).join('');
+
+    const dots = hist.map((p, i) => {
+      const cx = xAt(i).toFixed(1);
+      const cy = yAt(p.net).toFixed(1);
+      const act = i === activeIdx;
+      return `<g class="nw-pt" data-nw="${i}">
+        <circle cx="${cx}" cy="${cy}" r="${act ? 5.5 : 3.5}" fill="${p.net < 0 ? 'var(--bad)' : 'var(--acc)'}" stroke="var(--panel)" stroke-width="2"/>
+        <circle cx="${cx}" cy="${cy}" r="14" fill="transparent"/>
+      </g>`;
+    }).join('');
+
+    svg.innerHTML = `${grid}
+      ${areaD ? `<path d="${areaD}" fill="var(--acc)" fill-opacity="0.12"/>` : ''}
+      ${hist.length > 1 ? `<polyline fill="none" stroke="#2f8f83" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4 3" points="${poly((p) => p.assets)}"/>` : ''}
+      ${hist.length > 1 && hist.some((p) => p.liabilities > 0) ? `<polyline fill="none" stroke="var(--bad)" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4 3" points="${poly((p) => -p.liabilities)}"/>` : ''}
+      ${hist.length > 1 ? `<polyline fill="none" stroke="var(--acc)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${poly((p) => p.net)}"/>` : ''}
+      ${dots}${xLabels}`;
+
+    svg.querySelectorAll('[data-nw]').forEach((el) => {
+      const idx = +el.dataset.nw;
+      el.onpointerenter = (e) => {
+        if (e.pointerType !== 'mouse') return;
+        activeIdx = idx;
+        renderSvg();
+        setReadout(idx);
+      };
+      el.onclick = () => {
+        activeIdx = idx;
+        renderSvg();
+        setReadout(idx);
+      };
+    });
+  };
+
+  nwRO = new ResizeObserver(renderSvg);
+  nwRO.observe(svg);
+  renderSvg();
+  setReadout(activeIdx);
+}
+

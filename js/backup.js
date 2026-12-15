@@ -10,6 +10,7 @@ import {
   dailyMap, dcName, dcOf, debtStart, ensureMonth, getMonth, hasAny, monthlyAvg, payoff, pcName, planned, totals,
 } from './math.js';
 import { mergeStates } from './merge.js';
+import { isOFX, isQIF, parseOFX, parseQIF } from './ofx.js';
 import { putReceipts, rcGet, rcIdsIn } from './receipts.js';
 import { normalizeState, Store } from './storage.js';
 import { closeModal, openModal } from './ui/modal.js';
@@ -332,10 +333,10 @@ export function exportModal() {
 
 export function importModal() {
   openModal(
-    `<h2 id="dlgTitle">${L('Import a CSV', 'Importar un CSV')}</h2>
-     <p class="mute" style="margin:0 0 12px">${L('Supports both planner backups and bank / credit card statements (comma or semicolon separated, US or European dates). Nothing changes until you confirm.', 'Acepta tanto copias de este planificador como extractos bancarios o de tarjeta (coma o punto y coma, fechas de EE. UU. o Europa). No cambia nada hasta que confirmes.')}</p>
-     <label style="display:grid;gap:6px;font-weight:600;font-size:14px">${L('Choose file', 'Elegir archivo')}<input type="file" id="ifile" accept=".csv,text/csv"></label>
-     <details><summary>${L('Or paste CSV text', 'O pega el texto CSV')}</summary><textarea id="itxt" aria-label="CSV"></textarea></details>
+    `<h2 id="dlgTitle">${L('Import statement or CSV', 'Importar extracto o CSV')}</h2>
+     <p class="mute" style="margin:0 0 12px">${L('Supports planner CSV backups and bank / credit card statements (.csv, .ofx, .qfx, .qif). Nothing changes until you confirm.', 'Acepta copias CSV de este planificador y extractos bancarios o de tarjeta (.csv, .ofx, .qfx, .qif). No cambia nada hasta que confirmes.')}</p>
+     <label style="display:grid;gap:6px;font-weight:600;font-size:14px">${L('Choose file', 'Elegir archivo')}<input type="file" id="ifile" accept=".csv,.ofx,.qfx,.qif,text/csv,application/x-ofx"></label>
+     <details><summary>${L('Or paste CSV / OFX text', 'O pega el texto CSV / OFX')}</summary><textarea id="itxt" aria-label="CSV"></textarea></details>
      <p id="ierr" class="bad" hidden></p>
      <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><button class="btn primary" id="inext">${L('Continue', 'Continuar')}</button></div>`,
     (d) => {
@@ -346,8 +347,16 @@ export function importModal() {
         if (file) {
           try { text = await file.text(); } catch { return err(L('Couldn’t read that file.', 'No se pudo leer ese archivo.')); }
         }
-        if (!text.trim()) return err(L('Choose a file or paste CSV text first.', 'Primero elige un archivo o pega el texto CSV.'));
-        if (isPlannerCSV(text)) {
+        if (!text.trim()) return err(L('Choose a file or paste statement text first.', 'Primero elige un archivo o pega el texto del extracto.'));
+        if (isOFX(text)) {
+          const parsed = parseOFX(text, { S: Store.S });
+          if (!parsed.items.length) return err(L('No transactions found in that OFX/QFX file.', 'No se encontraron movimientos en ese archivo OFX/QFX.'));
+          bankImportModal(text, parsed);
+        } else if (isQIF(text)) {
+          const parsed = parseQIF(text, { S: Store.S });
+          if (!parsed.items.length) return err(L('No transactions found in that QIF file.', 'No se encontraron movimientos en ese archivo QIF.'));
+          bankImportModal(text, parsed);
+        } else if (isPlannerCSV(text)) {
           let data;
           try { data = fromCSV(text, { lang: getLang() }); } catch (e) { return err(e.message); }
           importChoice(data);
@@ -365,7 +374,9 @@ function bankImportModal(rawText, initialParsed) {
   const S = Store.S;
   const lang = getLang();
   let state = initialParsed;
-  let mapping = { ...state.mapping };
+  const isStructured = state.format === 'ofx' || state.format === 'qif';
+  let mapping = state.mapping ? { ...state.mapping } : null;
+  let includeRefunds = false;
 
   const colOpts = (sel) => state.headers.map((h, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(h || `Column ${i + 1}`)}</option>`).join('');
   const catOpts = (sel) => S.settings.dcats.map((dc) => `<option value="${esc(dc.id)}"${dc.id === sel ? ' selected' : ''}>${esc(dc.emoji)} ${esc(dcName(dc, lang))}</option>`).join('');
@@ -374,27 +385,31 @@ function bankImportModal(rawText, initialParsed) {
     const items = state.items;
     const selCount = items.filter((x) => x.selected).length;
     const dupCount = items.filter((x) => x.dup).length;
-    const selSum = r2(items.filter((x) => x.selected).reduce((s, x) => s + x.amt, 0));
+    const selSum = r2(items.filter((x) => x.selected).reduce((s, x) => s + (x.refund ? -x.amt : x.amt), 0));
 
     const rowsHtml = items.length
       ? items.slice(0, 120).map((it, idx) => `
         <tr class="${it.dup ? 'bdup' : ''}">
           <td><input type="checkbox" data-bsel="${idx}"${it.selected ? ' checked' : ''} aria-label="${esc(it.note || it.date)}"></td>
           <td class="mute" style="white-space:nowrap">${esc(sDate(pd(it.date)))}</td>
-          <td><b>${esc(it.note || '—')}</b>${it.dup ? ` <span class="badge warn">${L('possible duplicate', 'posible duplicado')}</span>` : ''}</td>
+          <td><b>${esc(it.note || '—')}</b>${it.refund ? ` <span class="badge ref">↩ ${L('Refund', 'Reembolso')}</span>` : ''}${it.dup ? ` <span class="badge warn">${L('possible duplicate', 'posible duplicado')}</span>` : ''}</td>
           <td><select data-bcat="${idx}" aria-label="${L('Category', 'Categoría')}">${catOpts(it.cat)}</select></td>
-          <td class="num">${fm(it.amt)}</td>
+          <td class="num${it.refund ? ' ok' : ''}">${it.refund ? '+' : ''}${fm(it.amt)}</td>
         </tr>`).join('')
       : `<tr><td colspan="5" class="mute">${L('No expenses found with these columns. Try toggling the sign option or choosing another column.', 'No se encontraron gastos con estas columnas. Prueba cambiar el signo o elegir otra columna.')}</td></tr>`;
 
-    d.innerHTML = `<h2 id="dlgTitle">🏦 ${L('Import bank statement', 'Importar extracto bancario')}</h2>
+    const controlsHtml = isStructured
+      ? `<label class="check" style="margin:0 0 12px;font-weight:500"><input type="checkbox" id="bmRef"${includeRefunds ? ' checked' : ''}> ${L('Also include positive credits as refunds', 'Incluir también abonos positivos como reembolsos')}</label>`
+      : `<div class="bank-map">
+          <label>${L('Date column', 'Columna fecha')}<select id="bmDate">${colOpts(mapping.dateCol)}</select></label>
+          <label>${L('Description column', 'Columna descripción')}<select id="bmDesc">${colOpts(mapping.descCol)}</select></label>
+          <label>${L('Amount column', 'Columna monto')}<select id="bmAmt">${colOpts(mapping.amtCol)}</select></label>
+        </div>
+        <label class="check" style="margin:8px 0 12px;font-weight:500"><input type="checkbox" id="bmNeg"${mapping.expensesNegative ? ' checked' : ''}> ${L('Expenses are negative numbers (e.g. -24.50)', 'Los gastos son números negativos (p. ej. -24.50)')}</label>`;
+
+    d.innerHTML = `<h2 id="dlgTitle">🏦 ${L('Import bank statement', 'Importar extracto bancario')}${isStructured ? ` (${state.format.toUpperCase()})` : ''}</h2>
       <p class="mute" style="margin:0 0 10px">${L('Check the mapped columns and categories below. Matched expenses are added to Daily spending.', 'Revisa las columnas y categorías abajo. Los gastos seleccionados se añadirán a Gastos diarios.')}</p>
-      <div class="bank-map">
-        <label>${L('Date column', 'Columna fecha')}<select id="bmDate">${colOpts(mapping.dateCol)}</select></label>
-        <label>${L('Description column', 'Columna descripción')}<select id="bmDesc">${colOpts(mapping.descCol)}</select></label>
-        <label>${L('Amount column', 'Columna monto')}<select id="bmAmt">${colOpts(mapping.amtCol)}</select></label>
-      </div>
-      <label class="check" style="margin:8px 0 12px;font-weight:500"><input type="checkbox" id="bmNeg"${mapping.expensesNegative ? ' checked' : ''}> ${L('Expenses are negative numbers (e.g. -24.50)', 'Los gastos son números negativos (p. ej. -24.50)')}</label>
+      ${controlsHtml}
       <p class="mute" style="margin:0 0 8px;font-size:13.5px">${L('{n} selected · {amt}', '{n} seleccionados · {amt}', { n: selCount, amt: fm(selSum) })}${dupCount ? ` · ${L('{n} skipped as duplicates', '{n} omitidos por duplicado', { n: dupCount })}` : ''}</p>
       <div class="bank-prev scroll">
         <table>
@@ -410,17 +425,27 @@ function bankImportModal(rawText, initialParsed) {
       </div>`;
 
     d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = closeModal));
-    const reparse = () => {
-      mapping = {
-        dateCol: +d.querySelector('#bmDate').value,
-        descCol: +d.querySelector('#bmDesc').value,
-        amtCol: +d.querySelector('#bmAmt').value,
-        expensesNegative: d.querySelector('#bmNeg').checked,
+    if (isStructured) {
+      d.querySelector('#bmRef').onchange = (e) => {
+        includeRefunds = e.target.checked;
+        state = state.format === 'ofx'
+          ? parseOFX(rawText, { S, includeRefunds })
+          : parseQIF(rawText, { S, includeRefunds });
+        draw(d);
       };
-      state = parseBankCSV(rawText, { ...mapping, lang, S });
-      draw(d);
-    };
-    ['#bmDate', '#bmDesc', '#bmAmt', '#bmNeg'].forEach((s) => (d.querySelector(s).onchange = reparse));
+    } else {
+      const reparse = () => {
+        mapping = {
+          dateCol: +d.querySelector('#bmDate').value,
+          descCol: +d.querySelector('#bmDesc').value,
+          amtCol: +d.querySelector('#bmAmt').value,
+          expensesNegative: d.querySelector('#bmNeg').checked,
+        };
+        state = parseBankCSV(rawText, { ...mapping, lang, S });
+        draw(d);
+      };
+      ['#bmDate', '#bmDesc', '#bmAmt', '#bmNeg'].forEach((s) => (d.querySelector(s).onchange = reparse));
+    }
     d.querySelectorAll('[data-bsel]').forEach((cb) => (cb.onchange = () => {
       state.items[+cb.dataset.bsel].selected = cb.checked;
       draw(d);
@@ -436,7 +461,10 @@ function bankImportModal(rawText, initialParsed) {
       for (const x of chosen) {
         const k = x.date.slice(0, 7);
         if (k > latestMonth) latestMonth = k;
-        ensureMonth(Store.S, k).daily.push({ id: uid(), date: x.date, amt: r2(x.amt), cat: x.cat, note: x.note });
+        const rec = { id: uid(), date: x.date, amt: r2(x.amt), cat: x.cat, note: x.note };
+        if (x.fitid) rec.fitid = x.fitid;
+        if (x.refund) rec.refund = true;
+        ensureMonth(Store.S, k).daily.push(rec);
       }
       Store.S.example = false;
       Store.cur = latestMonth;

@@ -119,6 +119,34 @@ export async function rcGC() {
   }
 }
 
+export async function rcPruneBefore(S, cutoffMonthKey) {
+  let refsRemoved = 0;
+  for (const k of Object.keys(S?.months || {})) {
+    if (k >= cutoffMonthKey) continue;
+    const m = S.months[k];
+    for (const x of m.daily || []) {
+      if (x.rc && x.rc.length) { refsRemoved += x.rc.length; delete x.rc; }
+    }
+    for (const e of m.expenses || []) {
+      if (e.rc && e.rc.length) { refsRemoved += e.rc.length; delete e.rc; }
+      for (const lg of e.log || []) {
+        if (lg.rc && lg.rc.length) { refsRemoved += lg.rc.length; delete lg.rc; }
+      }
+    }
+  }
+  const stillUsed = rcIdsIn(S);
+  let deleted = 0;
+  let freedBytes = 0;
+  for (const r of await rcAll()) {
+    if (!stillUsed.has(r.id)) {
+      if (typeof r.data === 'string') freedBytes += Math.round(r.data.length * 0.75);
+      await rcDel(r.id);
+      deleted++;
+    }
+  }
+  return { refsRemoved, deleted, freedBytes };
+}
+
 export async function putReceipts(rc) {
   for (const id in rc || {}) {
     const r = { id, type: rc[id].type, data: rc[id].data, at: rc[id].at || Date.now() };

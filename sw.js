@@ -1,7 +1,7 @@
 /* Offline support for Monthly Budget Planner v3.0 (zero-build ES modules + Web Share Target).
    HTML & JS/CSS use network-first so GitHub Pages updates appear quickly, falling back to cache offline.
    Icons and Google Fonts use cache-first with background revalidation. Bump V whenever CORE changes. */
-const V = 'budget-v3.4';
+const V = 'budget-v3.5';
 const SHARE_CACHE = 'budget-share-inbox';
 const CORE = [
   './',
@@ -20,6 +20,7 @@ const CORE = [
   './js/locales/pt.js',
   './js/math.js',
   './js/csv.js',
+  './js/ofx.js',
   './js/feedback.js',
   './js/ics.js',
   './js/merge.js',
@@ -31,6 +32,11 @@ const CORE = [
   './js/ui/modal.js',
   './js/ui/charts.js',
   './js/ui/forms.js',
+  './js/ui/forms-shared.js',
+  './js/ui/forms-budget.js',
+  './js/ui/forms-daily.js',
+  './js/ui/forms-accounts.js',
+  './js/ui/forms-settings.js',
   './js/ui/onboarding.js',
   './js/views/home.js',
   './js/views/daily.js',

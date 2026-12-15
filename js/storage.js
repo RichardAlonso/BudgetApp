@@ -97,6 +97,23 @@ export function normalizeState(d) {
   if (!st.catBuckets || typeof st.catBuckets !== 'object') st.catBuckets = {};
   if (!Array.isArray(st.accounts)) st.accounts = [];
   if (!st.netWorthHistory || typeof st.netWorthHistory !== 'object') st.netWorthHistory = {};
+  if (!Array.isArray(st.merchantRules)) {
+    st.merchantRules = [];
+  } else {
+    st.merchantRules = st.merchantRules
+      .filter((r) => r && typeof r.match === 'string' && r.match.trim() && typeof r.cat === 'string')
+      .map((r) => ({ id: String(r.id || 'r' + Math.random().toString(36).slice(2, 8)), match: r.match.trim().slice(0, 60), cat: r.cat }));
+  }
+  if (!st.fxRates || typeof st.fxRates !== 'object') {
+    st.fxRates = {};
+  } else {
+    for (const [k, v] of Object.entries(st.fxRates)) {
+      if (typeof v !== 'number' || !isFinite(v) || !(v > 0)) delete st.fxRates[k];
+    }
+  }
+  if (st.pinLock && (typeof st.pinLock !== 'object' || typeof st.pinLock.salt !== 'string' || typeof st.pinLock.hash !== 'string')) {
+    st.pinLock = null;
+  }
 
   d.months = d.months && typeof d.months === 'object' ? d.months : {};
   for (const k of Object.keys(d.months)) {
@@ -208,6 +225,7 @@ export const Store = {
   memo: {},
   cfMemo: {},
   undoStack: [],
+  redoStack: [],
   storageError: null, // null | 'quota' | 'nosave'
   swUpdateReady: false,
 
@@ -240,19 +258,43 @@ export const Store = {
     return res;
   },
 
+  canUndo() {
+    return this.undoStack.length > 0;
+  },
+
+  canRedo() {
+    return this.redoStack.length > 0;
+  },
+
   checkpoint() {
     this.memo = {};
     this.undoStack.push(JSON.stringify(this.S));
     if (this.undoStack.length > 30) this.undoStack.shift();
+    this.redoStack = [];
   },
 
   undo() {
     const snap = this.undoStack.pop();
-    if (!snap) return;
+    if (!snap) return false;
+    this.redoStack.push(JSON.stringify(this.S));
+    if (this.redoStack.length > 30) this.redoStack.shift();
     this.S = normalizeState(JSON.parse(snap));
     setLocale(this.S.settings);
     this.commit();
     this.toast(L('Undone', 'Deshecho'));
+    return true;
+  },
+
+  redo() {
+    const snap = this.redoStack.pop();
+    if (!snap) return false;
+    this.undoStack.push(JSON.stringify(this.S));
+    if (this.undoStack.length > 30) this.undoStack.shift();
+    this.S = normalizeState(JSON.parse(snap));
+    setLocale(this.S.settings);
+    this.commit();
+    this.toast(L('Redone', 'Rehecho'));
+    return true;
   },
 
   commit(reason = 'render') {

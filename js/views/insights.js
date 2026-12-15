@@ -3,7 +3,7 @@ import {
   addM, catOpt, dayN, esc, fm, getLang, getToday, kLabel, kShort, L, lDate, moN, pd, plural, pluralWord, r2, sDate, shortF, tc,
 } from '../i18n.js';
 import {
-  catColor, dailyMap, dcName, dcOf, debtStart, fund, fundStart, getMonth, goalProgress,
+  catAvgCompare, catColor, dailyMap, dcName, dcOf, debtStart, emergencyRunway, fund, fundStart, getMonth, goalProgress,
   hasAny, linkSid, monthlyAvg, needsWantsSplit, netWorthSummary, payoff, subscriptionRadar, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
@@ -76,6 +76,7 @@ function subRadarCard(cur) {
 function netWorthCard(cur) {
   const S = Store.S;
   const nw = netWorthSummary(S, cur, Store.memo);
+  const rw = emergencyRunway(S, cur, Store.memo);
   const hist = Object.entries(S.settings.netWorthHistory || {}).sort((a, b) => a[0].localeCompare(b[0])).slice(-12);
   if (!nw.accounts.length && !hist.length) {
     return `<section class="card-panel">
@@ -83,14 +84,42 @@ function netWorthCard(cur) {
       <p class="mute" style="margin:0">${L('Track your checking, savings, cash, and credit cards in Forecast → Accounts to watch your net worth grow month by month.', 'Registra tus cuentas, ahorros, efectivo y tarjetas en Pronóstico → Cuentas para ver crecer tu patrimonio mes a mes.')}</p>
     </section>`;
   }
-  const mx = Math.max(1, ...hist.map(([, v]) => Math.abs(v.net)));
+  const rwCls = rw.months == null ? '' : rw.months >= 3 ? 'ok' : rw.months >= 1 ? 'warn' : 'bad';
+  const rwFig = rw.months != null
+    ? `<div class="fig"><b class="${rwCls}">${rw.months} ${L('mo', 'mes')}</b><span>🛡️ ${L('Emergency runway', 'Colchón de emergencia')}</span></div>`
+    : '';
   return `<section class="card-panel">
     <div class="secthead"><h2>🏦 ${L('Net worth over time', 'Patrimonio en el tiempo')}</h2><button class="btn small" data-tab="forecast" data-sub="accounts">${L('Manage', 'Gestionar')}</button></div>
-    <div class="figs" style="margin-bottom:14px">
+    <div class="figs" style="margin-bottom:12px">
       <div class="fig"><b class="${nw.net < 0 ? 'bad' : 'ok'}">${fm(nw.net)}</b><span>${L('Current net worth', 'Patrimonio actual')}</span></div>
       <div class="fig"><b>${fm(nw.assets)}</b><span>${L('Assets', 'Activos')} · ${L('Liabilities', 'Pasivos')} ${fm(nw.liabilities)}</span></div>
+      ${rwFig}
     </div>
-    ${hist.length ? `<div class="bars">${hist.map(([k, v]) => `<div class="brow"><span>${esc(kShort(k))}</span><div class="track"><i style="width:${Math.max(4, (Math.abs(v.net) / mx) * 100)}%;background:${v.net < 0 ? 'var(--bad)' : 'var(--acc)'}"></i></div><small>${fm(v.net)}</small></div>`).join('')}</div>` : ''}
+    ${hist.length ? `<div class="chart-readout" id="nwReadout"></div><div class="nw-chart-wrap" role="img" aria-label="${L('Net worth trend chart', 'Gráfico de evolución del patrimonio')}"><svg id="nwSvg"></svg></div>` : ''}
+  </section>`;
+}
+
+function avgDriftCard(cur) {
+  const S = Store.S;
+  const cmp = catAvgCompare(S, cur, 3, Store.memo);
+  if (!cmp.monthsUsed || !cmp.rows.length) return '';
+  const items = cmp.rows.slice(0, 6);
+  return `<section class="sect card-panel">
+    <div class="secthead">
+      <h2>📊 ${L('This month vs. 3-month average', 'Este mes vs. media de 3 meses')}</h2>
+      <span class="mute">${kLabel(cur)} · ${L('based on {n} mo', 'según {n} mes(es)', { n: cmp.monthsUsed })}</span>
+    </div>
+    <div class="drift-grid">${items.map((r) => {
+      const up = r.delta > 0.5;
+      const dn = r.delta < -0.5;
+      const cls = up ? 'warn' : dn ? 'ok' : 'mute';
+      const sign = r.delta > 0 ? '+' : '';
+      return `<div class="drift-row">
+        <span><i class="dot" style="background:${catColor(S, r.cat)}"></i> <b>${esc(tc(r.cat))}</b></span>
+        <span class="mute">${fm(r.current)} <small>${L('vs.', 'vs.')} ${fm(r.avg)}</small></span>
+        <span class="badge ${cls}">${sign}${r.pct}% (${sign}${fm(r.delta)})</span>
+      </div>`;
+    }).join('')}</div>
   </section>`;
 }
 
@@ -301,6 +330,7 @@ export function vInsights() {
       <div class="chart-readout" id="repReadout"></div>
     </section>
     <section class="sect"><div class="secthead"><h2>${L('Spending by category', 'Gasto por categoría')}</h2></div>${tbl}<p class="mute" style="font-size:13px">${L('Uses what you actually spent where you entered it, and the planned amount otherwise', 'Usa lo que gastaste de verdad donde lo anotaste, y lo previsto en el resto')}${estN ? L(' ({n} {word} still on planned amounts)', ' ({n} {word} aún con lo previsto)', { n: estN, word: pluralWord(estN, 'item') }) : ''}.</p></section>
+    ${avgDriftCard(cur)}
     ${dailyReport(ks)}
     ${catDetail(ks)}
     ${(() => {

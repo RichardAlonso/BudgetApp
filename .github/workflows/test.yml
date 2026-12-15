@@ -1,0 +1,19 @@
+name: Tests & i18n
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run unit & i18n tests
+        run: node --test tests/*.test.mjs
+      - name: Syntax check all ES modules
+        run: find js sw.js -name '*.js' -print0 | xargs -0 -n1 node --check
