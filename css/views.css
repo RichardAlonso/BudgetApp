@@ -1529,3 +1529,63 @@ td .rcchip { margin: 6px 0 0; }
   .drift-row > span:nth-child(2) { grid-column: 1 / -1; font-size: 12.5px; }
 }
 
+
+/* ---------- v3.6: Coming-up rows that wrap cleanly on phones ---------- */
+.dated li.soonrow { grid-template-columns: 5.5em minmax(0, 1fr) auto auto; align-items: center; }
+.soonrow .sr-name { overflow-wrap: anywhere; }
+.soonrow .sr-amt { white-space: nowrap; font-weight: 600; }
+@media (max-width: 560px) {
+  .dated li.soonrow { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "when when" "amt btn"; gap: 2px 10px; }
+  .soonrow .sr-name { grid-area: name; font-weight: 600; }
+  .soonrow .sr-when { grid-area: when; font-size: 13px; }
+  .soonrow .sr-amt { grid-area: amt; align-self: center; margin-top: 6px; text-align: start; }
+  .soonrow .sr-btn { grid-area: btn; margin-top: 6px; }
+}
+
+/* ---------- v3.6: compact expense rows on phones (tap Details to expand) ---------- */
+.xsum { display: none; }
+@media (max-width: 600px) {
+  .xsum { display: grid; gap: 6px; margin-top: 6px; }
+  .xsum-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+  .xsum-amt { margin-inline-start: auto; font-weight: 600; white-space: nowrap; }
+  .xsum-paid { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
+  .xsum-paid input { width: 20px; height: 20px; }
+  .xsum-bar { height: 6px; }
+  .xsum-tog { justify-self: start; font-size: 13px; font-weight: 600; color: var(--acc); padding: 2px 0; }
+  .stack tr.xr > td:last-child { display: none; }               /* "Paid" column lives in the summary */
+  .stack tr.xr:not(.open) > td:not(:first-child) { display: none; }
+  .stack tr.xr:not(.open) .badges,
+  .stack tr.xr:not(.open) .editb { display: none; }
+}
+
+/* ---------- v3.6: Savings goals with progress rings + confetti ---------- */
+.sgoals { margin-top: 20px; border: 1px solid var(--rule); border-radius: var(--rl); padding: 16px 20px; background: var(--panel); }
+.sgoals ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 12px; }
+.sgoals li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 14px; align-items: center; }
+.sg-txt { display: grid; gap: 2px; min-width: 0; }
+.sg-txt b { overflow-wrap: anywhere; }
+.sg-txt .mute, .sg-eta { font-size: 13px; }
+.sg-eta { color: var(--ink); }
+.gring-wrap { position: relative; width: 64px; height: 64px; }
+.gring { width: 64px; height: 64px; transform: rotate(-90deg); }
+.gring circle { fill: none; stroke-width: 7; }
+.gring-bg { stroke: var(--soft); }
+.gring-fg { stroke-linecap: round; transition: stroke-dasharray .8s ease; }
+.gring-pct { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; font-weight: 700; }
+.confetti { position: fixed; inset: 0; pointer-events: none; z-index: 90; overflow: hidden; }
+.confetti i { position: absolute; top: -12px; width: 8px; height: 12px; border-radius: 2px; opacity: .95; animation: confetti-fall linear forwards; }
+@keyframes confetti-fall { to { transform: translate(var(--dx), 105vh) rotate(var(--rot)); opacity: .9; } }
+@media (prefers-reduced-motion: reduce) { .gring-fg { transition: none; } }
+
+/* ---------- v3.6: weekly recap ---------- */
+.recap { margin: 0 0 18px; border: 1px solid var(--rule); border-radius: var(--rl); padding: 16px 20px; background: linear-gradient(135deg, var(--soft), var(--panel)); }
+.recap h2 .mute { font: 400 14px var(--bf, inherit); margin-inline-start: 6px; }
+.recap-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 10px; margin: 10px 0 6px; }
+.recap-stats div { display: grid; gap: 2px; }
+.recap-stats b { font-size: 22px; }
+.recap-stats span { font-size: 13px; color: var(--mute); }
+.recap p { margin: 4px 0 0; font-size: 14px; }
+.celebrate { position: fixed; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 91; max-width: min(92vw, 520px); padding: 12px 18px; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 600; font-size: 15px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.2); animation: celebrate-in .35s ease; transition: opacity .5s, transform .5s; }
+.celebrate.out { opacity: 0; transform: translate(-50%, -10px); }
+@keyframes celebrate-in { from { opacity: 0; transform: translate(-50%, -12px); } }
+@media (prefers-reduced-motion: reduce) { .celebrate { animation: none; transition: none; } }

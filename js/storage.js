@@ -37,6 +37,7 @@ export function normalizeState(d) {
     shape: 'soft',
     goals: [],
     name: '',
+    goalMilestones: {},
     onboarded: false,
     obStep: 0,
     dailyLine: null,
@@ -84,6 +85,7 @@ export function normalizeState(d) {
   if (!FONTS[st.font]) st.font = 'classic';
   if (!SHAPES[st.shape]) st.shape = 'soft';
   if (!Array.isArray(st.goals)) st.goals = [];
+  if (!st.goalMilestones || typeof st.goalMilestones !== 'object' || Array.isArray(st.goalMilestones)) st.goalMilestones = {};
   st.name = typeof st.name === 'string' ? st.name.trim().slice(0, 40) : '';
   st.obStep = Number.isInteger(st.obStep) && st.obStep > 0 && st.obStep < 5 ? st.obStep : 0;
   if (!Array.isArray(st.favs)) st.favs = [];

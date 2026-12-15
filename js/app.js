@@ -9,7 +9,7 @@ import {
   kLabel, kp, L, mk, mName, pd, pluralWord, r2, sDate, setLocale,
 } from './i18n.js';
 import {
-  actv, asgOf, calcStartBalFromToday, dcDef, dcName, debtStart, ensureMonth, expDates, getMonth, hasAny, hasData, monthlyAvg, netWorthSummary, payoff, planned, suggestCore, totals,
+  actv, asgOf, billsDueNow, calcStartBalFromToday, dcDef, dcName, debtStart, ensureMonth, expDates, getMonth, hasAny, hasData, monthlyAvg, netWorthSummary, newMilestones, payoff, planned, savingsGoals, suggestCore, totals,
 } from './math.js';
 import { rcGC, rcHydrate, rcSave, rcViewer } from './receipts.js';
 import { seed } from './seed.js';
@@ -364,6 +364,82 @@ function render(reason = 'render') {
     }
   }
   rcHydrate();
+  afterRender();
+}
+
+/* ---------- Goal milestone celebrations + app icon badge ---------- */
+const REDUCED_MOTION = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* Celebration message gets its own spot so it never replaces an "Undo" toast */
+function celebrate(msg) {
+  document.querySelector('.celebrate')?.remove();
+  const el = document.createElement('div');
+  el.className = 'celebrate';
+  el.setAttribute('role', 'status');
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.classList.add('out'), 5200);
+  setTimeout(() => el.remove(), 5800);
+  confetti();
+}
+
+function confetti() {
+  if (REDUCED_MOTION) return;
+  const box = document.createElement('div');
+  box.className = 'confetti';
+  box.setAttribute('aria-hidden', 'true');
+  const colors = ['#0b5d63', '#5fbcb3', '#e0a43a', '#d9534f', '#6c4fc2', '#3a8ee0'];
+  for (let i = 0; i < 70; i++) {
+    const p = document.createElement('i');
+    p.style.left = `${Math.random() * 100}%`;
+    p.style.background = colors[i % colors.length];
+    p.style.animationDelay = `${Math.random() * 0.4}s`;
+    p.style.animationDuration = `${1.6 + Math.random() * 1.2}s`;
+    p.style.setProperty('--dx', `${(Math.random() - 0.5) * 160}px`);
+    p.style.setProperty('--rot', `${Math.random() * 720 - 360}deg`);
+    box.appendChild(p);
+  }
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 3400);
+}
+
+function checkMilestones() {
+  const S = Store.S;
+  if (S.example || isOnboardingOpen()) return;
+  const k = getCurrentMonthKey();
+  if (!S.months[k]) return;
+  const goals = savingsGoals(S, k, {});
+  const seen = S.settings.goalMilestones;
+  const hits = newMilestones(goals, seen);
+  if (!hits.length) return;
+  for (const h of hits) seen[h.sid] = h.m;
+  // First run (feature just arrived, or example data was kept): record progress silently, celebrate only new milestones
+  if (!S.settings.goalMilestonesInit) {
+    S.settings.goalMilestonesInit = true;
+    Store.save();
+    return;
+  }
+  Store.save();
+  const h = hits.sort((a, b) => b.m - a.m)[0];
+  const name = S.settings.name;
+  celebrate(h.m >= 100
+    ? (name ? L('🎉 You did it, {name}! “{goal}” is fully funded.', '🎉 ¡Lo lograste, {name}! “{goal}” está completa.', { name, goal: h.name }) : L('🎉 You did it! “{goal}” is fully funded.', '🎉 ¡Lo lograste! “{goal}” está completa.', { goal: h.name }))
+    : L('🎉 {pct}% of the way to “{goal}”. Keep going!', '🎉 Llevas el {pct}% de “{goal}”. ¡Sigue así!', { pct: h.m, goal: h.name }));
+}
+
+function updateAppBadge() {
+  if (typeof navigator === 'undefined' || !('setAppBadge' in navigator)) return;
+  try {
+    const S = Store.S;
+    const k = getCurrentMonthKey();
+    const n = S.example || !S.months[k] ? 0 : billsDueNow(totals(S, k, {}));
+    (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  } catch {}
+}
+
+function afterRender() {
+  checkMilestones();
+  updateAppBadge();
 }
 
 Store.subscribe(render);
@@ -475,6 +551,14 @@ document.addEventListener('click', (ev) => {
     case 'edit-exp': expenseModal(id); break;
     case 'assign': assignModal(id); break;
     case 'log': logModal(id); break;
+    case 'recap-dismiss':
+      Store.S.settings.recapSeen = id;
+      Store.commit();
+      break;
+    case 'xtoggle':
+      if (PlanUI.open.has(id)) PlanUI.open.delete(id); else PlanUI.open.add(id);
+      render();
+      break;
     case 'carry': carryOver(); break;
     case 'wrap-up': wrapUpModal(); break;
     case 'catch-up': catchUpModal(); break;
