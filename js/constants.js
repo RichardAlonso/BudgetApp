@@ -9,8 +9,8 @@ export const FEEDBACK_ENDPOINT = 'https://script.google.com/macros/s/AKfycbz_q7c
 /* Supabase cloud sync (optional). Paste your project's URL and its public "anon" key from
    Supabase → Project Settings → API. The anon key is meant to be public: Row Level Security in
    supabase/migrations decides what each signed-in person can see. Leave empty to stay 100% local. */
-export const SUPABASE_URL = '';
-export const SUPABASE_ANON_KEY = '';
+export const SUPABASE_URL = 'https://mgrdkisguywpzspvvmkw.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_lWc1mtWQVFrHKGIEehJjAQ_eQig9J7v';
 export const CLOUD_ENABLED = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
 export const FEEDBACK_ISSUES_URL = 'https://github.com/RichardAlonso/BudgetApp/issues/new';

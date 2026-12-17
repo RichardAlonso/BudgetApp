@@ -5,6 +5,7 @@
    - If both sides changed the same month, the two are merged instead of one overwriting the other. */
 import { CLOUD_ENABLED } from './constants.js';
 import { CloudAPI } from './cloud-api.js';
+import { diffSummaries } from './reports-core.js';
 import { L, setLocale } from './i18n.js';
 import { normalizeState, Store } from './storage.js';
 import { applyProfile, applyRow, cloudDocs, diffDocs, docHash, hasRealData, personalSettings } from './sync-core.js';
@@ -38,7 +39,7 @@ let meta = typeof localStorage !== 'undefined' ? loadMeta() : {};
 function setStatus(status, error = '') {
   Cloud.status = status;
   Cloud.error = error;
-  for (const fn of listeners) { try { fn(Cloud); } catch {} }
+  for (const fn of [...listeners]) { try { fn(Cloud); } catch {} } // copy: a listener may re-register itself
 }
 
 export function onCloudChange(fn) {
@@ -75,7 +76,11 @@ function applyRows(rows) {
   if (!rows || !rows.length) return false;
   meta.synced = meta.synced || {};
   let changed = false;
+  meta.ver = meta.ver || {};
   for (const row of rows) {
+    // A late echo of something already seen (versions only go up)
+    if (row.version && meta.ver[row.doc_key] && row.version <= meta.ver[row.doc_key] && row.doc_key in meta.synced) continue;
+    if (row.version) meta.ver[row.doc_key] = row.version;
     const res = applyRow(Store.S, row, meta.synced);
     if (res.hash) meta.synced[row.doc_key] = res.hash;
     else delete meta.synced[row.doc_key];
@@ -94,21 +99,37 @@ function applyRows(rows) {
 async function pushNow() {
   if (!Cloud.household || !Cloud.user || !online()) return;
   meta.synced = meta.synced || {};
-  const { changed, removed } = diffDocs(Store.S, meta.synced);
-  const now = Date.now();
+  meta.ver = meta.ver || {};
   const hid = Cloud.household.id;
-  const rows = [
-    ...changed.map((d) => ({ household_id: hid, doc_key: d.key, kind: d.kind, data: d.data, deleted: false, client_t: now })),
-    ...removed.map((key) => ({ household_id: hid, doc_key: key, kind: 'month', data: null, deleted: true, client_t: now })),
-  ];
+  // Up to 3 rounds: if a partner saved the same month a moment earlier, merge theirs in and send again
+  for (let round = 0; round < 3; round++) {
+    const { changed, removed } = diffDocs(Store.S, meta.synced);
+    if (!changed.length && !removed.length) break;
+    const now = Date.now();
+    const base = (key) => meta.ver[key] ?? null;
+    const rows = [
+      ...changed.map((d) => ({ doc_key: d.key, kind: d.kind, data: d.data, deleted: false, client_t: now, base: base(d.key) })),
+      ...removed.map((key) => ({ doc_key: key, kind: 'month', data: null, deleted: true, client_t: now, base: base(key) })),
+    ];
+    setStatus('syncing');
+    const res = await CloudAPI.pushDocs(hid, rows);
+    const hashes = Object.fromEntries(changed.map((d) => [d.key, d.hash]));
+    for (const a of res.applied || []) {
+      meta.ver[a.doc_key] = a.version;
+      if (a.doc_key in hashes) meta.synced[a.doc_key] = hashes[a.doc_key];
+      else delete meta.synced[a.doc_key];
+      if (a.updated_at && (!meta.lastPull || a.updated_at > meta.lastPull)) meta.lastPull = a.updated_at;
+    }
+    saveMeta();
+    if (!res.conflicts || !res.conflicts.length) break;
+    for (const c of res.conflicts) delete meta.ver[c.doc_key]; // always take the newer copy into the merge
+    applyRows(res.conflicts);
+  }
+  await pushSummaries(hid);
   const prof = personalSettings(Store.S.settings);
   const profHash = docHash(prof);
-  if (!rows.length && profHash === meta.profileHash) return;
-  setStatus('syncing');
-  if (rows.length) await CloudAPI.pushDocs(rows);
-  for (const d of changed) meta.synced[d.key] = d.hash;
-  for (const key of removed) delete meta.synced[key];
   if (profHash !== meta.profileHash) {
+    setStatus('syncing');
     await CloudAPI.putProfile(Cloud.user.id, prof);
     meta.profileHash = profHash;
     const mine = Cloud.members.find((m) => m.user_id === Cloud.user.id);
@@ -116,8 +137,23 @@ async function pushNow() {
       await CloudAPI.setDisplayName(hid, Cloud.user.id, prof.name);
       mine.display_name = prof.name || null;
     }
+    saveMeta();
   }
-  saveMeta();
+}
+
+/* Month totals for the cloud Trends report. Every member uploads what they see, which after syncing is the same budget. */
+async function pushSummaries(hid) {
+  meta.sums = meta.sums || {};
+  const { put, drop, hashes } = diffSummaries(Store.S, meta.sums);
+  if (!put.length && !drop.length) return;
+  try {
+    await CloudAPI.putSummaries(hid, put);
+    await CloudAPI.dropSummaries(hid, drop);
+    meta.sums = hashes;
+    saveMeta();
+  } catch (err) {
+    console.warn('Could not save report summaries', err); // reports can wait; the budget itself is saved
+  }
 }
 
 async function pullNow() {
@@ -134,6 +170,7 @@ export function syncNow() {
   return queue(async () => {
     try {
       setStatus('syncing');
+      await loadHousehold();
       await pullNow();
       await pushNow();
       Cloud.lastSyncAt = Date.now();
@@ -168,8 +205,11 @@ function schedulePush() {
 let unsubscribe = null;
 let pullTimer = null;
 
+let loadSeq = 0;
 async function loadHousehold() {
+  const seq = ++loadSeq;
   const h = await CloudAPI.myHousehold(Cloud.user.id);
+  if (seq !== loadSeq) return h; // a newer lookup started meanwhile (e.g. right after joining): it wins
   Cloud.household = h ? h.household : null;
   Cloud.members = h ? h.members : [];
   Cloud.role = h ? h.role : null;
@@ -178,6 +218,8 @@ async function loadHousehold() {
 
 /* First sync on this device: combine what is here with what is in the cloud */
 async function firstSync() {
+  meta.ver = {};
+  meta.sums = {};
   const rows = await CloudAPI.pullDocs(Cloud.household.id, null);
   const S = Store.S;
   if (!rows.length) {
@@ -230,7 +272,12 @@ async function connect(user) {
   if (unsubscribe) unsubscribe();
   unsubscribe = await CloudAPI.subscribe(Cloud.household.id, (row) => {
     if (row.updated_by && row.updated_by === Cloud.user?.id && meta.synced?.[row.doc_key] === docHash(row.data)) return;
-    queue(async () => { applyRows([row]); setStatus('synced'); });
+    queue(async () => {
+      // Someone new joined and is already adding things: refresh the member list for names
+      if (row.updated_by && !Cloud.members.some((m) => m.user_id === row.updated_by)) await loadHousehold().catch(() => {});
+      applyRows([row]);
+      setStatus('synced');
+    });
   });
   clearInterval(pullTimer);
   pullTimer = setInterval(() => { if (!document.hidden) syncNow(); }, PULL_EVERY);
@@ -340,3 +387,39 @@ export async function initCloud() {
 }
 
 export { cloudDocs };
+
+/* ---------- Reports and history (cloud only) ---------- */
+const reportCache = new Map();
+export async function loadReport(months = 12) {
+  if (!Cloud.household) return null;
+  const key = `${Cloud.household.id}:${months}`;
+  const hit = reportCache.get(key);
+  if (hit && Date.now() - hit.at < 60000 && hit.syncAt === Cloud.lastSyncAt) return hit.data;
+  const data = await CloudAPI.report(months);
+  reportCache.set(key, { at: Date.now(), syncAt: Cloud.lastSyncAt, data });
+  return data;
+}
+export function cachedReport(months = 12) {
+  const hit = Cloud.household && reportCache.get(`${Cloud.household.id}:${months}`);
+  if (!hit) return { data: null, fresh: false };
+  return { data: hit.data, fresh: Date.now() - hit.at < 60000 && hit.syncAt === Cloud.lastSyncAt };
+}
+
+export async function loadActivity(limit = 30) {
+  if (!Cloud.household) return [];
+  return CloudAPI.activity(limit);
+}
+
+export async function monthVersions(k) {
+  if (!Cloud.household) return [];
+  return CloudAPI.docVersions(Cloud.household.id, `m-${k}`);
+}
+
+/* Puts an older copy of a month back. It counts as a new change, so partners get it too, and it can itself be undone. */
+export function restoreMonth(k, data) {
+  Store.checkpoint();
+  if (data) Store.S.months[k] = JSON.parse(JSON.stringify(data));
+  else delete Store.S.months[k];
+  Store.S = normalizeState(Store.S);
+  Store.commit();
+}

@@ -5,6 +5,7 @@ import {
 } from '../sync.js';
 import { Store } from '../storage.js';
 import { confirmDialog } from './modal.js';
+import { activityBox, wireActivity } from './cloud-reports.js';
 
 const ui = { email: '', codeSent: false, busy: false, msg: '', err: '' };
 
@@ -66,6 +67,8 @@ export function cloudTabBody() {
     ${ui.msg ? `<p class="ok" role="status">${esc(ui.msg)}</p>` : ''}
     ${ui.err ? `<p class="bad" role="alert">${esc(ui.err)}</p>` : ''}
 
+    ${h ? activityBox() : ''}
+
     <div class="actions" style="margin-top:16px">${shared ? `<button type="button" class="btn" id="cLeave">${L('Leave shared budget', 'Salir del presupuesto compartido')}</button>` : ''}<button type="button" class="btn" id="cOut">${L('Sign out', 'Cerrar sesión')}</button><span class="sp"></span><button type="button" class="btn danger" id="cDel">${L('Delete my cloud data', 'Borrar mis datos en la nube')}</button></div>
   </div>`;
 }
@@ -115,6 +118,7 @@ export function wireCloudTab(d, redraw, { onNeedsSetup = () => {} } = {}) {
 
   if (!Cloud.user) return;
   q('#cSync').onclick = () => run(() => syncNow());
+  wireActivity(d);
   q('#cCopy')?.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(Cloud.household.invite_code); Store.toast(L('Code copied', 'Código copiado')); } catch {}
   });

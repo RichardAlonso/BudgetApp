@@ -124,3 +124,39 @@ test('feedback goes to Supabase with a real answer, and rejected notes are not r
   const q = await submitFeedback({ message: 'Hello' }, { storage, send: async () => ({ ok: false, reason: 'network' }) });
   assert.equal(q.queued, true);
 });
+
+test('month summaries match the budget and only changed months are re-sent', async () => {
+  const { monthSummary, diffSummaries } = await import('../js/reports-core.js');
+  const { normalizeState } = await import('../js/storage.js');
+  const S = normalizeState(null);
+  S.settings.onboarded = true;
+  S.months['2026-11'] = {
+    incomes: [{ id: 'i1', name: 'Pay', amount: 3000, freq: 'monthly', date: '2026-11-01' }],
+    expenses: [{ id: 'e1', name: 'Rent', amount: 1200, cat: 'Housing', freq: 'monthly', date: '2026-11-03', tags: [] }],
+    alloc: {}, over: {},
+    daily: [
+      { id: 'd1', date: '2026-11-04', amt: 12, cat: 'groceries', note: 'Market', by: 'aaaa1111' },
+      { id: 'd2', date: '2026-11-05', amt: 8, cat: 'groceries', note: ' market ', by: 'bbbb2222' },
+      { id: 'd3', date: '2026-11-06', amt: 5, cat: 'groceries', note: 'Market', refund: true },
+    ],
+  };
+  const sum = monthSummary(S, '2026-11');
+  assert.equal(sum.month, '2026-11-01');
+  assert.ok(sum.income > 0, 'income counted');
+  assert.equal(sum.by_category.Housing, 1200);
+  assert.equal(sum.daily_spent, 15, 'refund subtracts');
+  assert.equal(sum.entries, 3);
+  assert.deepEqual(sum.by_member, { aaaa1111: 12, bbbb2222: 8, '': -5 });
+  assert.deepEqual(sum.merchants.market, { n: 2, amt: 20 }, 'same place, different spelling, refunds left out');
+
+  const first = diffSummaries(S, {});
+  assert.equal(first.put.length, 1);
+  const again = diffSummaries(S, first.hashes);
+  assert.equal(again.put.length, 0, 'nothing changed, nothing sent');
+  S.months['2026-11'].daily.push({ id: 'd4', date: '2026-11-07', amt: 3, cat: 'coffee', note: 'Cafe' });
+  assert.equal(diffSummaries(S, first.hashes).put.length, 1, 'a new entry re-sends that month');
+  delete S.months['2026-11'];
+  assert.deepEqual(diffSummaries(S, first.hashes).drop, ['2026-11'], 'removed month is dropped');
+  S.example = true;
+  assert.equal(diffSummaries(S, {}).put.length, 0, 'example numbers are never reported');
+});

@@ -95,14 +95,15 @@ export const CloudAPI = {
   /* ---------- Budget documents ---------- */
   async pullDocs(hid, since) {
     const c = await getClient();
-    let q = c.from('budget_docs').select('doc_key, kind, data, deleted, client_t, updated_at, updated_by').eq('household_id', hid);
+    let q = c.from('budget_docs').select('doc_key, kind, data, deleted, client_t, version, updated_at, updated_by').eq('household_id', hid);
     if (since) q = q.gt('updated_at', since);
     return must(await q.order('updated_at', { ascending: true }));
   },
-  async pushDocs(rows) {
-    if (!rows.length) return;
+  /* Saves changed documents; rows edited by someone else meanwhile come back as conflicts to merge */
+  async pushDocs(hid, rows) {
+    if (!rows.length) return { applied: [], conflicts: [] };
     const c = await getClient();
-    must(await c.from('budget_docs').upsert(rows, { onConflict: 'household_id,doc_key' }));
+    return must(await c.rpc('push_docs', { p_hid: hid, p_rows: rows })) || { applied: [], conflicts: [] };
   },
   async subscribe(hid, onRow) {
     const c = await getClient();
@@ -110,6 +111,30 @@ export const CloudAPI = {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'budget_docs', filter: `household_id=eq.${hid}` }, (p) => { if (p.new && p.new.doc_key) onRow(p.new); })
       .subscribe();
     return () => { try { c.removeChannel(ch); } catch {} };
+  },
+
+  /* ---------- Reports and history ---------- */
+  async putSummaries(hid, rows) {
+    if (!rows.length) return;
+    const c = await getClient();
+    must(await c.from('month_summaries').upsert(rows.map((r) => ({ ...r, household_id: hid })), { onConflict: 'household_id,month' }));
+  },
+  async dropSummaries(hid, months) {
+    if (!months.length) return;
+    const c = await getClient();
+    must(await c.from('month_summaries').delete().eq('household_id', hid).in('month', months.map((k) => `${k}-01`)));
+  },
+  async report(months) {
+    const c = await getClient();
+    return must(await c.rpc('budget_report', { p_months: months }));
+  },
+  async activity(limit = 30) {
+    const c = await getClient();
+    return must(await c.rpc('recent_activity', { p_limit: limit })) || [];
+  },
+  async docVersions(hid, docKey) {
+    const c = await getClient();
+    return must(await c.from('budget_doc_versions').select('id, version, data, deleted, saved_by, saved_at').eq('household_id', hid).eq('doc_key', docKey).order('version', { ascending: false }).limit(30));
   },
 
   /* ---------- Personal profile (name, language, look) ---------- */

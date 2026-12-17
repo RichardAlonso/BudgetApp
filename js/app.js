@@ -21,6 +21,7 @@ import {
   linkText, logModal, makeFav, parseAmountField, registerSettingsHooks, settingsModal, useFav, wrapUpModal,
 } from './ui/forms.js';
 import { closeModal, openModal } from './ui/modal.js';
+import { wireCloudTrends } from './ui/cloud-reports.js';
 import { isOnboardingOpen, onboarding } from './ui/onboarding.js';
 import { DailyUI, vDaily, wireDaily } from './views/daily.js';
 import { BillCalUI, DebtSimUI, extraVals, getDebtRows, renderDebtSimSummary, vForecast, whatIf } from './views/forecast.js';
@@ -370,7 +371,7 @@ function render(reason = 'render') {
   if (hub === 'home') wireMoneyBar(main);
   if (hub === 'daily') wireDaily();
   if (hub === 'forecast' && Store.S.settings.forecastSub === 'cashflow') drawCF();
-  if (hub === 'insights') { wireReportsChart(main); drawSankey(main); drawNetWorth(main); }
+  if (hub === 'insights') { wireReportsChart(main); drawSankey(main); drawNetWorth(main); wireCloudTrends(main, render); }
   labelStackedTables(main);
 
   if (fk) {
@@ -1129,8 +1130,11 @@ setTimeout(() => flushFeedbackQueue().catch(() => {}), 5000);
 window.addEventListener('online', () => { flushFeedbackQueue().catch(() => {}); });
 
 /* Cloud sync: header pill, tap to open Account & sync */
+let lastMembers = '';
 onCloudChange(() => {
   updateSyncPill();
+  const sig = Cloud.members.map((m) => m.user_id + ':' + (m.display_name || '')).join('|');
+  if (sig !== lastMembers) { lastMembers = sig; render(); } // partner names appear on their entries
 });
 if (CLOUD_ENABLED) {
   const sy = $('#sync');

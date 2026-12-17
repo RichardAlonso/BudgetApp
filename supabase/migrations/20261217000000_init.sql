@@ -39,6 +39,7 @@ create table if not exists public.budget_docs (
   data         jsonb,
   deleted      boolean not null default false,
   client_t     bigint not null default 0,          -- the device's change time (ms), for ordering
+  version      bigint not null default 1,          -- +1 on every change; devices send the version they edited
   updated_by   uuid references auth.users (id) on delete set null,
   updated_at   timestamptz not null default now(),
   primary key (household_id, doc_key),
@@ -77,6 +78,7 @@ returns trigger language plpgsql set search_path = public as $$
 begin
   new.updated_at := now();
   new.updated_by := auth.uid();
+  new.version := case when tg_op = 'UPDATE' then old.version + 1 else 1 end;
   return new;
 end $$;
 drop trigger if exists budget_docs_touch on public.budget_docs;
@@ -181,6 +183,45 @@ revoke all on function public.create_household(text, text), public.join_househol
   public.new_invite_code(), public.delete_my_cloud_data() from public, anon;
 grant execute on function public.create_household(text, text), public.join_household(text, text), public.leave_household(),
   public.new_invite_code(), public.delete_my_cloud_data() to authenticated;
+
+-- Save several budget documents at once, safely when two people edit at the same moment.
+-- Each row carries "base": the version the device last saw. If someone else saved in between,
+-- that row is not written and comes back under "conflicts" so the device can merge and try again.
+-- Runs with the caller's rights, so row-level security still applies.
+create or replace function public.push_docs(p_hid uuid, p_rows jsonb)
+returns jsonb language plpgsql set search_path = public as $$
+declare
+  r jsonb;
+  cur public.budget_docs;
+  applied jsonb := '[]'::jsonb;
+  conflicts jsonb := '[]'::jsonb;
+  saved public.budget_docs;
+begin
+  if auth.uid() is null or not public.is_household_member(p_hid) then
+    raise exception 'Not a member of this budget' using errcode = '42501';
+  end if;
+  if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 400 then
+    raise exception 'Too many changes at once' using errcode = '22023';
+  end if;
+  for r in select * from jsonb_array_elements(p_rows) loop
+    select * into cur from public.budget_docs where household_id = p_hid and doc_key = r->>'doc_key' for update;
+    if found and cur.version is distinct from nullif(r->>'base', '')::bigint then
+      conflicts := conflicts || jsonb_build_object(
+        'doc_key', cur.doc_key, 'kind', cur.kind, 'data', cur.data, 'deleted', cur.deleted, 'client_t', cur.client_t,
+        'version', cur.version, 'updated_by', cur.updated_by, 'updated_at', cur.updated_at);
+      continue;
+    end if;
+    insert into public.budget_docs as d (household_id, doc_key, kind, data, deleted, client_t)
+    values (p_hid, r->>'doc_key', r->>'kind', r->'data', coalesce((r->>'deleted')::boolean, false), coalesce((r->>'client_t')::bigint, 0))
+    on conflict (household_id, doc_key) do update
+      set kind = excluded.kind, data = excluded.data, deleted = excluded.deleted, client_t = excluded.client_t
+    returning * into saved;
+    applied := applied || jsonb_build_object('doc_key', saved.doc_key, 'version', saved.version, 'updated_at', saved.updated_at);
+  end loop;
+  return jsonb_build_object('applied', applied, 'conflicts', conflicts);
+end $$;
+revoke all on function public.push_docs(uuid, jsonb) from public, anon;
+grant execute on function public.push_docs(uuid, jsonb) to authenticated;
 
 -- ---------- Row Level Security ----------
 alter table public.households        enable row level security;
