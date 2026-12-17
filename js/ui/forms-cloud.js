@@ -33,6 +33,7 @@ export function cloudTabBody() {
       ${ui.codeSent
         ? `<form id="cfCode" class="cloud-form" novalidate>
             <p>${L('We emailed a 6-digit code to {email}.', 'Enviamos un código de 6 dígitos a {email}.', { email: `<b>${esc(ui.email)}</b>` })}</p>
+            <p class="mute" style="margin:0;font-size:13px">${L('Got a link instead of a code? Open it on this device and you’ll be signed in. Check your spam folder if nothing arrives within a minute.', '¿Recibiste un enlace en vez de un código? Ábrelo en este dispositivo y entrarás. Revisa el correo no deseado si no llega en un minuto.')}</p>
             <label>${L('Code', 'Código')}<input id="cCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456" required></label>
             <div class="actions"><button type="button" class="btn ghost" id="cBack">${L('Use a different email', 'Usar otro correo')}</button><span class="sp"></span><button class="btn primary" id="cVerify"${ui.busy ? ' disabled' : ''}>${ui.busy ? L('Checking…', 'Comprobando…') : L('Sign in', 'Entrar')}</button></div>
           </form>`

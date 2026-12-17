@@ -1246,4 +1246,5 @@ export const RU = {
   "Put back this copy of {m}?": "Вернуть эту копию: {m}?",
   "{m} will look exactly like it did then. You can undo this.": "{m} станет точно таким, как тогда. Это можно отменить.",
   "{m} restored.": "{m}: восстановлено.",
+  "Got a link instead of a code? Open it on this device and you’ll be signed in. Check your spam folder if nothing arrives within a minute.": "Пришла ссылка вместо кода? Откройте её на этом устройстве — и вы войдёте. Если письма нет через минуту, проверьте папку «Спам».",
 };

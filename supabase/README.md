@@ -32,7 +32,7 @@ Every table has Row Level Security. The publishable (anon) key in `js/constants.
    - **Authentication → URL Configuration:**
      - Site URL: `https://richardalonso.github.io/BudgetApp/`.
      - Add the same address under Redirect URLs.
-   - **Authentication → Emails → Templates:** in both *Confirm signup* and *Magic link*, include `{{ .Token }}`. Copy `supabase/templates/code.html`.
+   - **Authentication → Emails → Templates:** in both *Confirm signup* and *Magic link*, include `{{ .Token }}`. Copy `supabase/templates/code.html`. On the free plan this is only possible after step 3 (your own email sender). Until then, the email contains a sign-in link, which also works.
    - **Authentication → Providers → Email:** turn on, with an email code length of 6.
 3. **Send real emails (needed before inviting other people).** Supabase's built-in sender is for testing only. It sends a few emails an hour, and only to your Supabase team's addresses.
    - Set up a free SMTP sender, for example Resend, Brevo or Amazon SES.

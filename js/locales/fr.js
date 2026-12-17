@@ -1244,4 +1244,5 @@ export const FR = {
   "Put back this copy of {m}?": "Remettre cette copie de {m} ?",
   "{m} will look exactly like it did then. You can undo this.": "{m} redeviendra exactement comme à ce moment-là. Vous pouvez annuler.",
   "{m} restored.": "{m} restauré.",
+  "Got a link instead of a code? Open it on this device and you’ll be signed in. Check your spam folder if nothing arrives within a minute.": "Vous avez reçu un lien au lieu d’un code ? Ouvrez-le sur cet appareil pour vous connecter. Vérifiez vos spams si rien n’arrive d’ici une minute.",
 };
