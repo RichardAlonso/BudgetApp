@@ -1,13 +1,14 @@
 /* Settings → Account & sync: sign in with an email code, see sync status, share the budget with a partner */
 import { esc, L, lDate } from '../i18n.js';
 import {
-  Cloud, deleteCloudData, joinPartner, leaveShared, rotateInviteCode, sendSignInCode, signOutCloud, syncNow, verifySignInCode,
+  Cloud, deleteCloudData, joinPartner, leaveShared, rotateInviteCode, signOutCloud, syncNow,
 } from '../sync.js';
 import { Store } from '../storage.js';
-import { confirmDialog } from './modal.js';
+import { closeModal, confirmDialog } from './modal.js';
+import { openAuth } from './auth.js';
 import { activityBox, wireActivity } from './cloud-reports.js';
 
-const ui = { email: '', codeSent: false, busy: false, msg: '', err: '' };
+const ui = { busy: false, msg: '', err: '' };
 
 export function cloudStatusText() {
   switch (Cloud.status) {
@@ -30,18 +31,7 @@ export function cloudTabBody() {
         <li>👫 ${L('Share one budget with a partner and see each other’s spending live', 'Comparte un presupuesto con tu pareja y ve sus gastos al instante')}</li>
       </ul>
       <p class="mute cloud-priv">🔒 ${L('Your budget is stored in a secure database where only you, and anyone you invite, can see it. The app still works offline. Receipt photos stay on this device.', 'Tu presupuesto se guarda en una base de datos segura donde solo tú, y quien invites, puede verlo. La app sigue funcionando sin conexión. Las fotos de recibos se quedan en este dispositivo.')}</p>
-      ${ui.codeSent
-        ? `<form id="cfCode" class="cloud-form" novalidate>
-            <p>${L('We emailed a 6-digit code to {email}.', 'Enviamos un código de 6 dígitos a {email}.', { email: `<b>${esc(ui.email)}</b>` })}</p>
-            <p class="mute" style="margin:0;font-size:13px">${L('Got a link instead of a code? Open it on this device and you’ll be signed in. Check your spam folder if nothing arrives within a minute.', '¿Recibiste un enlace en vez de un código? Ábrelo en este dispositivo y entrarás. Revisa el correo no deseado si no llega en un minuto.')}</p>
-            <label>${L('Code', 'Código')}<input id="cCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456" required></label>
-            <div class="actions"><button type="button" class="btn ghost" id="cBack">${L('Use a different email', 'Usar otro correo')}</button><span class="sp"></span><button class="btn primary" id="cVerify"${ui.busy ? ' disabled' : ''}>${ui.busy ? L('Checking…', 'Comprobando…') : L('Sign in', 'Entrar')}</button></div>
-          </form>`
-        : `<form id="cfEmail" class="cloud-form" novalidate>
-            <label>${L('Your email', 'Tu correo')}<input id="cEmail" type="email" autocomplete="email" inputmode="email" value="${esc(ui.email)}" placeholder="${L('you@example.com', 'tu@correo.com')}" required></label>
-            <p class="mute" style="margin:0;font-size:13px">${L('No password needed. We’ll email you a code. New here? This also creates your account.', 'Sin contraseña. Te enviaremos un código por correo. ¿Eres nuevo? Esto también crea tu cuenta.')}</p>
-            <div class="actions"><span class="sp"></span><button class="btn primary" id="cSend"${ui.busy ? ' disabled' : ''}>${ui.busy ? L('Sending…', 'Enviando…') : L('Email me a code', 'Enviarme un código')}</button></div>
-          </form>`}
+      <div class="actions" style="margin-top:4px"><button class="btn primary" id="cCreate">${L('Create free account', 'Crear cuenta gratis')}</button><button class="btn" id="cSignIn">${L('I already have an account', 'Ya tengo una cuenta')}</button></div>
       ${ui.msg ? `<p class="ok" role="status">${esc(ui.msg)}</p>` : ''}
       ${ui.err || Cloud.error ? `<p class="bad" role="alert">${esc(ui.err || Cloud.error)}</p>` : ''}
     </div>`;
@@ -74,7 +64,7 @@ export function cloudTabBody() {
   </div>`;
 }
 
-export function wireCloudTab(d, redraw, { onNeedsSetup = () => {} } = {}) {
+export function wireCloudTab(d, redraw) {
   const q = (s) => d.querySelector(s);
   const run = async (fn, okMsg) => {
     ui.busy = true; ui.err = ''; ui.msg = ''; redraw();
@@ -88,34 +78,9 @@ export function wireCloudTab(d, redraw, { onNeedsSetup = () => {} } = {}) {
     redraw();
   };
 
-  const fe = q('#cfEmail');
-  if (fe) {
-    fe.onsubmit = (ev) => {
-      ev.preventDefault();
-      const email = q('#cEmail').value.trim();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { ui.err = L('Enter a valid email address.', 'Escribe un correo válido.'); redraw(); return; }
-      ui.email = email;
-      run(async () => { await sendSignInCode(email); ui.codeSent = true; });
-    };
-    if (!ui.busy) q('#cEmail')?.focus({ preventScroll: true });
-  }
-  const fc = q('#cfCode');
-  if (fc) {
-    fc.onsubmit = async (ev) => {
-      ev.preventDefault();
-      const code = q('#cCode').value.trim();
-      if (code.length < 6) { ui.err = L('Enter the 6-digit code from the email.', 'Escribe el código de 6 dígitos del correo.'); redraw(); return; }
-      await run(async () => {
-        await verifySignInCode(ui.email, code);
-        ui.codeSent = false;
-        Store.toast(L('Signed in. Your budget is now synced.', 'Sesión iniciada. Tu presupuesto ya está sincronizado.'));
-      });
-      // A brand-new account with nothing to bring over still needs the quick setup questions
-      if (Cloud.user && !Store.S.settings.onboarded) onNeedsSetup();
-    };
-    q('#cBack').onclick = () => { ui.codeSent = false; ui.err = ''; redraw(); };
-    if (!ui.busy) q('#cCode')?.focus({ preventScroll: true });
-  }
+  const go = (mode) => { closeModal(); openAuth({ mode }); };
+  q('#cCreate')?.addEventListener('click', () => go('create'));
+  q('#cSignIn')?.addEventListener('click', () => go('signin'));
 
   if (!Cloud.user) return;
   q('#cSync').onclick = () => run(() => syncNow());

@@ -141,6 +141,24 @@ export function normalizeState(d) {
   return d;
 }
 
+/* First launch only: pick the language and currency the device is set to, so most people never have to choose */
+const REGION_CURRENCY = {
+  US: 'USD', PR: 'USD', EC: 'USD', SV: 'USD', PA: 'USD', MX: 'MXN', BR: 'BRL', GB: 'GBP', RU: 'RUB', CA: 'CAD', CH: 'CHF',
+  PL: 'PLN', UA: 'UAH', CO: 'COP', AR: 'ARS', ES: 'EUR', FR: 'EUR', PT: 'EUR', DE: 'EUR', IT: 'EUR', NL: 'EUR', BE: 'EUR',
+  AT: 'EUR', IE: 'EUR', FI: 'EUR', GR: 'EUR', LU: 'EUR', SK: 'EUR', SI: 'EUR', EE: 'EUR', LV: 'EUR', LT: 'EUR', HR: 'EUR',
+};
+export function guessLocale(st, langs = typeof navigator !== 'undefined' ? navigator.languages || [navigator.language] : []) {
+  for (const tag of langs) {
+    if (!tag) continue;
+    const [lang, region] = String(tag).split('-');
+    if (LANGUAGES[lang.toLowerCase()]) st.lang = lang.toLowerCase();
+    const cur = region && REGION_CURRENCY[region.toUpperCase()];
+    if (cur && CURRENCY_CODES.includes(cur)) st.currency = cur;
+    if (LANGUAGES[lang.toLowerCase()]) break;
+  }
+  return st;
+}
+
 /* Sync-ready LocalStorageAdapter: tracks per-doc timestamps & tombstones and reports quota errors */
 export class LocalStorageAdapter {
   constructor(key = STORAGE_KEY) {
@@ -164,6 +182,7 @@ export class LocalStorageAdapter {
       const raw = localStorage.getItem(this.key);
       const parsed = raw ? JSON.parse(raw) : null;
       const state = normalizeState(parsed);
+      if (!parsed) guessLocale(state.settings); // first launch: start in the phone's language and currency
       this.baseline(state);
       return state;
     } catch {

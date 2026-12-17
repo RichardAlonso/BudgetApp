@@ -1,5 +1,5 @@
 /* Hub 1: Home (Overview) + Safe-to-Spend spotlight + Guilt-Free Catch-Up + shared view components */
-import { DAY, GOALS } from '../constants.js';
+import { CLOUD_ENABLED, DAY, GOALS } from '../constants.js';
 import {
   dayN, ds, esc, fm, fmCompact, getCurrentMonthKey, getLang, getToday, getTodayStr, getTodayUTC,
   kLabel, L, moN, plural, pluralWord, r2, sDate, tc,
@@ -9,6 +9,7 @@ import {
   isOccurrencePaid, limitAlerts, loggingStreak, monthPace, netWorthSummary, pcName, planned, safeToSpend, savingsGoals, totals, weeklyRecap,
 } from '../math.js';
 import { Store } from '../storage.js';
+import { Cloud } from '../sync.js';
 import { limitMsg } from '../ui/forms.js';
 
 export const editIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>`;
@@ -318,12 +319,19 @@ function zeroBasedPraise(currency) {
   return L('All of your income has a job this month.', 'Todo tu ingreso tiene una tarea este mes.');
 }
 
+/* For people using the app without an account: one gentle, dismissible invitation */
+function accountInvite() {
+  const st = Store.S.settings;
+  if (!CLOUD_ENABLED || Cloud.user || Cloud.status === 'connecting' || Store.S.example || st.acctNudgeOff || !st.onboarded) return '';
+  return `<div class="acct-invite"><span class="ai-ic" aria-hidden="true">☁️</span><p><b>${L('Keep your budget safe on every device', 'Ten tu presupuesto seguro en todos tus dispositivos')}</b>${L('Create a free account in under a minute. You can share it with a partner too.', 'Crea una cuenta gratis en menos de un minuto. También puedes compartirla con tu pareja.')}</p><button class="btn small primary" data-act="acct-create">${L('Create account', 'Crear cuenta')}</button><button class="ai-x" data-act="acct-later" aria-label="${L('Not now', 'Ahora no')}">×</button></div>`;
+}
+
 export function vHome() {
   const S = Store.S;
   const cur = Store.cur;
   const T = totals(S, cur, Store.memo);
   const m = T.m;
-  if (!hasData(m)) return greetingCard(null) + emptyCard() + (m.daily && m.daily.length ? dailyCard() : '');
+  if (!hasData(m)) return greetingCard(null) + accountInvite() + emptyCard() + (m.daily && m.daily.length ? dailyCard() : '');
 
   const L_ = T.left;
   const say = Math.abs(L_) < 0.005
@@ -379,7 +387,7 @@ export function vHome() {
     || `<li class="mute" style="display:block">${L('No bills have due dates this month.', 'Ningún pago tiene fecha este mes.')}</li>`;
   const npc = T.pcs.filter((p) => !p.carry).length;
 
-  return `${greetingCard(T)}${weeklyRecapCard()}${catchUpCard()}
+  return `${greetingCard(T)}${accountInvite()}${weeklyRecapCard()}${catchUpCard()}
     ${safeToSpendCard()}
     ${savingsGoalsCard()}
     <section class="hero rise">

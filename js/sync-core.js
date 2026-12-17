@@ -12,7 +12,7 @@ export const PERSONAL_KEYS = ['name', 'lang', 'theme', 'palette', 'font', 'shape
 /* Stay on this device only */
 export const DEVICE_KEYS = [
   'hub', 'planSub', 'forecastSub', 'privacy', 'pinLock', 'lastBackupAt', 'backupSnoozeUntil', 'obStep',
-  'installHintDismissed', 'recapSeen', 'goalMilestones', 'goalMilestonesInit', 'lastCatchUpAt', 'catchUpSnoozeUntil',
+  'installHintDismissed', 'recapSeen', 'goalMilestones', 'goalMilestonesInit', 'lastCatchUpAt', 'catchUpSnoozeUntil', 'welcomeDone', 'acctNudgeOff',
 ];
 
 const NOT_SHARED = new Set([...PERSONAL_KEYS, ...DEVICE_KEYS]);

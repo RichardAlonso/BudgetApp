@@ -160,3 +160,14 @@ test('month summaries match the budget and only changed months are re-sent', asy
   S.example = true;
   assert.equal(diffSummaries(S, {}).put.length, 0, 'example numbers are never reported');
 });
+
+test('first launch picks the device language and currency', async () => {
+  const { guessLocale } = await import('../js/storage.js');
+  const st = () => ({ lang: 'en', currency: 'USD' });
+  assert.deepEqual(guessLocale(st(), ['es-MX', 'en-US']), { lang: 'es', currency: 'MXN' });
+  assert.deepEqual(guessLocale(st(), ['pt-BR']), { lang: 'pt', currency: 'BRL' });
+  assert.deepEqual(guessLocale(st(), ['fr-FR']), { lang: 'fr', currency: 'EUR' });
+  assert.deepEqual(guessLocale(st(), ['de-DE', 'en-GB']), { lang: 'en', currency: 'GBP' }, 'unsupported language falls through to the next');
+  assert.deepEqual(guessLocale(st(), ['ja-JP']), { lang: 'en', currency: 'USD' }, 'nothing known: keep defaults');
+  assert.deepEqual(guessLocale(st(), ['es']), { lang: 'es', currency: 'USD' }, 'no region: keep currency');
+});

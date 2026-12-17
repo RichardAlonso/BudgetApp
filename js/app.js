@@ -22,6 +22,7 @@ import {
 } from './ui/forms.js';
 import { closeModal, openModal } from './ui/modal.js';
 import { wireCloudTrends } from './ui/cloud-reports.js';
+import { openAuth, registerAuthHooks, shouldWelcome, showWelcome } from './ui/auth.js';
 import { isOnboardingOpen, onboarding } from './ui/onboarding.js';
 import { DailyUI, vDaily, wireDaily } from './views/daily.js';
 import { BillCalUI, DebtSimUI, extraVals, getDebtRows, renderDebtSimSummary, vForecast, whatIf } from './views/forecast.js';
@@ -236,7 +237,12 @@ function updateSyncPill() {
     offline: '📴 ' + L('Offline', 'Sin conexión'),
   }[state] || '📱 ' + L('Local', 'Local');
   sy.dataset.s = state;
-  sy.textContent = text;
+  if (Cloud.user && !err) {
+    const who = (Store.S.settings.name || Cloud.user.email || '?').trim().slice(0, 1).toUpperCase();
+    sy.innerHTML = `<span class="av-mini" aria-hidden="true">${esc(who)}</span>${esc(text.replace(/^\S+\s/, ''))}`;
+  } else {
+    sy.textContent = text;
+  }
   sy.title = err
     ? L('Browser storage is full or blocked. Save a backup file from Settings.', 'El almacenamiento del navegador está lleno o bloqueado. Guarda una copia desde Ajustes.')
     : state === 'local'
@@ -717,6 +723,13 @@ document.addEventListener('click', (ev) => {
       delete ensureMonth(Store.S, Store.cur).over[id];
       Store.commit();
       break;
+    case 'acct-create':
+      openAuth({ mode: 'create' });
+      break;
+    case 'acct-later':
+      Store.S.settings.acctNudgeOff = true;
+      Store.commit();
+      break;
     case 'ex-keep':
       Store.S.example = false;
       Store.commit();
@@ -1142,15 +1155,24 @@ if (CLOUD_ENABLED) {
     sy.setAttribute('role', 'button');
     sy.tabIndex = 0;
     sy.style.cursor = 'pointer';
-    const open = () => settingsModal('cloud');
+    const open = () => (Cloud.user ? settingsModal('cloud') : openAuth({ mode: 'create' }));
     sy.onclick = open;
     sy.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
   }
   initCloud();
 }
 
+registerAuthHooks({
+  onSetup: () => { if (!isOnboardingOpen()) onboarding(); },
+  onSignedIn: ({ returning }) => {
+    render();
+    if (returning) showToast(Store.S.settings.name ? L('Welcome back, {name}. Everything is synced.', 'Hola de nuevo, {name}. Todo está sincronizado.', { name: Store.S.settings.name }) : L('Signed in. Everything is synced.', 'Sesión iniciada. Todo está sincronizado.'));
+  },
+});
+
 if (!Store.S.settings.onboarded) {
-  if (!isOnboardingOpen()) onboarding();
+  if (shouldWelcome()) showWelcome();
+  else if (!isOnboardingOpen()) onboarding();
 } else if (!Store.S.seeded && !Object.keys(Store.S.months).length) {
   seed();
   render();

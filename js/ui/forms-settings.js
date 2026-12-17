@@ -158,7 +158,7 @@ export function settingsModal(initialTab) {
     const q = (s) => d.querySelector(s);
 
     if (setTab === 'cloud') {
-      wireCloudTab(d, () => draw(d), { onNeedsSetup: () => { closeModal(); runtimeHooks.onRunSetup(); } });
+      wireCloudTab(d, () => draw(d));
       if (offCloud) offCloud();
       offCloud = onCloudChange(() => {
         if (!d.isConnected || setTab !== 'cloud') { offCloud?.(); offCloud = null; return; }
