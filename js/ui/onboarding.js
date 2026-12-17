@@ -7,7 +7,9 @@ import { dcName, dcOf, ensureMonth, getMonth, hasAny } from '../math.js';
 import { newDailyLine, seed } from '../seed.js';
 import { Store } from '../storage.js';
 import { openBackup } from '../backup.js';
-import { applyLook, lookPickers, settingsModal } from './forms.js';
+import { applyLook, lookPickers } from './forms.js';
+import { openAuth } from './auth.js';
+import { Cloud } from '../sync.js';
 
 let ob = null;
 
@@ -43,10 +45,12 @@ function drawOb() {
     body = `<p class="ob-hi">${st.name ? L('Hello, {name}', 'Hola, {name}', { name: esc(st.name) }) : L('Hello', 'Hola')} 👋</p>
       <h1>${L('Let’s set up your budget', 'Vamos a preparar tu presupuesto')}</h1>
       <p class="mute">${L('A few quick choices. You can change all of them later in Settings.', 'Unas pocas elecciones rápidas. Puedes cambiarlas todas después en Ajustes.')}</p>
-      <div class="ob-fields ob-name"><label>${L('What should we call you?', '¿Cómo quieres que te llamemos?')} <span class="hint">${L('optional · only saved on this device', 'opcional · solo se guarda en este dispositivo')}</span><input id="obname" maxlength="40" autocomplete="given-name" enterkeyhint="next" value="${esc(st.name)}" placeholder="${L('Your first name', 'Tu nombre')}"></label></div>
-      <h2 class="ob-q">${L('Which language do you prefer?', '¿Qué idioma prefieres?')}</h2>
-      <div class="ob-opts grid3">${Object.entries(LANGUAGES).map(([k, info]) => `<button class="ob-opt" data-ob="lang" data-v="${k}" aria-pressed="${st.lang === k}"><span class="mono">${info.code}</span><b>${esc(info.name)}</b><span class="mute">${esc(info.desc)}</span></button>`).join('')}</div>
-      ${has ? '' : `<p class="ob-restore mute">${L('Already use Budget Planner on another device or in another browser?', '¿Ya usas el planificador en otro dispositivo o navegador?')} ${CLOUD_ENABLED ? `<button type="button" class="link" id="obsignin">${L('Sign in to sync', 'Inicia sesión para sincronizar')}</button> · ` : ''}<button type="button" class="link" id="obrestore">${L('Open a backup file', 'Abrir una copia de seguridad')}</button></p>`}`;
+      <div class="ob-fields ob-name"><label>${L('What should we call you?', '¿Cómo quieres que te llamemos?')} <span class="hint">${Cloud.user ? L('optional · shown to people you share with', 'opcional · lo ve quien comparta contigo') : L('optional · only saved on this device', 'opcional · solo se guarda en este dispositivo')}</span><input id="obname" maxlength="40" autocomplete="given-name" enterkeyhint="next" value="${esc(st.name)}" placeholder="${L('Your first name', 'Tu nombre')}"></label></div>
+      ${st.welcomeDone
+        ? `<div class="ob-fields"><label>${L('Language', 'Idioma')}<select id="oblang">${Object.entries(LANGUAGES).map(([k, info]) => `<option value="${k}"${st.lang === k ? ' selected' : ''}>${esc(info.name)}</option>`).join('')}</select></label></div>`
+        : `<h2 class="ob-q">${L('Which language do you prefer?', '¿Qué idioma prefieres?')}</h2>
+      <div class="ob-opts grid3">${Object.entries(LANGUAGES).map(([k, info]) => `<button class="ob-opt" data-ob="lang" data-v="${k}" aria-pressed="${st.lang === k}"><span class="mono">${info.code}</span><b>${esc(info.name)}</b><span class="mute">${esc(info.desc)}</span></button>`).join('')}</div>`}
+      ${has ? '' : `<p class="ob-restore mute">${L('Already use Budget Planner on another device or in another browser?', '¿Ya usas el planificador en otro dispositivo o navegador?')} ${CLOUD_ENABLED && !Cloud.user ? `<button type="button" class="link" id="obsignin">${L('Sign in to sync', 'Inicia sesión para sincronizar')}</button> · ` : ''}<button type="button" class="link" id="obrestore">${L('Open a backup file', 'Abrir una copia de seguridad')}</button></p>`}`;
   } else if (o.step === 1) {
     const fx = (c) => nf(currencyLocale(lang, c), c, {}).format(1234.5);
     const isExtra = EXTRA_CURRENCIES.some((c) => c.code === st.currency);
@@ -102,7 +106,11 @@ function drawOb() {
       Store.commit();
     }
     drawOb();
+    // One choice on this screen: move on by itself (a short pause shows the selection)
+    if (k === 'currency' && o.step === 1) setTimeout(() => { if (ob === o && o.step === 1) goStep(2); }, 320);
   }));
+  const obLang = w.querySelector('#oblang');
+  if (obLang) obLang.onchange = () => { st.lang = obLang.value; setLocale(st); applyLook(); Store.commit(); drawOb(); };
   const obCur = w.querySelector('#obcur');
   if (obCur) {
     obCur.onchange = () => {
@@ -134,7 +142,7 @@ function drawOb() {
   const restoreEl = w.querySelector('#obrestore');
   if (restoreEl) restoreEl.onclick = () => { closeOb(); openBackup('replace'); };
   const signinEl = w.querySelector('#obsignin');
-  if (signinEl) signinEl.onclick = () => { closeOb(); settingsModal('cloud'); };
+  if (signinEl) signinEl.onclick = () => { closeOb(); openAuth({ mode: 'signin', from: 'setup' }); };
   w.querySelector('#obskip').onclick = () => finishOb(true);
   if (w.querySelector('#obback')) w.querySelector('#obback').onclick = () => goStep(o.step - 1);
   w.querySelector('#obnext').onclick = () => {
