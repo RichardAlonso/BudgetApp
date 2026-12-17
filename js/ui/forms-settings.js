@@ -1,5 +1,5 @@
 /* Settings modal: Look & language, Daily spending & merchant rules, Budget, Backup, Security & Storage */
-import { CAT_COL, CURRENCIES, DEF_CATS, EXTRA_CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES, SHAPES } from "../constants.js";
+import { CAT_COL, CLOUD_ENABLED, CURRENCIES, DEF_CATS, EXTRA_CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES, SHAPES } from "../constants.js";
 import { exportBillsICS, exportModal, importModal, openBackup, saveBackup } from "../backup.js";
 import { hashPin, supportsCrypto } from "../crypto.js";
 import { feedbackModal } from "../feedback.js";
@@ -14,6 +14,8 @@ import { newDailyLine } from "../seed.js";
 import { Store } from "../storage.js";
 import { closeModal, confirmDialog, openModal } from "./modal.js";
 import { applyLook } from "./forms-shared.js";
+import { cloudTabBody, wireCloudTab } from "./forms-cloud.js";
+import { Cloud, onCloudChange } from "../sync.js";
 
 /* ---------- Settings modal (with confirmation dialogs for destructive actions) ---------- */
 let setTab = 'look';
@@ -61,8 +63,10 @@ function fmtBytes(bytes) {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+let offCloud = null;
 export function settingsModal(initialTab) {
   if (initialTab) setTab = initialTab;
+  if (setTab === 'cloud' && !CLOUD_ENABLED) setTab = 'look';
   const draw = (d) => {
     const S = Store.S;
     const cur = Store.cur;
@@ -76,9 +80,12 @@ export function settingsModal(initialTab) {
       ['budget', L('Budget', 'Presupuesto')],
       ['data', L('Backup & data', 'Copias y datos')],
     ];
+    if (CLOUD_ENABLED) tabs.push(['cloud', `☁️ ${L('Account & sync', 'Cuenta y sincronización')}`]);
     let body = '';
-    if (setTab === 'look') {
-      body = `<div class="setgrp"><label class="setname"><span class="tlab">${L('Your name', 'Tu nombre')}</span><input id="sname" maxlength="40" autocomplete="given-name" value="${esc(st.name || '')}" placeholder="${L('Your first name', 'Tu nombre')}"><span class="hint">${L('Used for your greeting on Home. Only saved on this device.', 'Se usa para tu saludo en Inicio. Solo se guarda en este dispositivo.')}</span></label></div>` + lookPickers(st);
+    if (setTab === 'cloud') {
+      body = cloudTabBody();
+    } else if (setTab === 'look') {
+      body = `<div class="setgrp"><label class="setname"><span class="tlab">${L('Your name', 'Tu nombre')}</span><input id="sname" maxlength="40" autocomplete="given-name" value="${esc(st.name || '')}" placeholder="${L('Your first name', 'Tu nombre')}"><span class="hint">${Cloud.user ? L('Used for your greeting on Home, and shown to anyone you share your budget with.', 'Se usa para tu saludo en Inicio y lo ve quien comparta tu presupuesto.') : L('Used for your greeting on Home. Only saved on this device.', 'Se usa para tu saludo en Inicio. Solo se guarda en este dispositivo.')}</span></label></div>` + lookPickers(st);
     } else if (setTab === 'daily') {
       const nolines = !getMonth(S, cur).expenses.length;
       const baseUrl = `${location.origin}${location.pathname}`;
@@ -150,6 +157,15 @@ export function settingsModal(initialTab) {
     d.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { setTab = b.dataset.st; draw(d); }));
     const q = (s) => d.querySelector(s);
 
+    if (setTab === 'cloud') {
+      wireCloudTab(d, () => draw(d), { onNeedsSetup: () => { closeModal(); runtimeHooks.onRunSetup(); } });
+      if (offCloud) offCloud();
+      offCloud = onCloudChange(() => {
+        if (!d.isConnected || setTab !== 'cloud') { offCloud?.(); offCloud = null; return; }
+        if (d.contains(document.activeElement) && document.activeElement.matches('input')) return; // don't wipe what they're typing
+        draw(d);
+      });
+    }
     if (setTab === 'look') {
       wireLook(d, () => draw(d));
       const nm = q('#sname');

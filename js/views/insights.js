@@ -8,6 +8,7 @@ import {
 } from '../math.js';
 import { Store } from '../storage.js';
 import { emptyCard } from './home.js';
+import { cloudTrendsSection } from '../ui/cloud-reports.js';
 
 export const InsightsUI = {
   repN: 6,
@@ -256,7 +257,7 @@ export function vInsights() {
     if (hasAny(S.months[x])) ks.push(x);
   }
   const nav = `<div class="row"><div class="fchips" role="group">${[3, 6, 12].map((n) => `<button class="fchip" data-rep="${n}" aria-pressed="${InsightsUI.repN === n}">${n === 12 ? L('Year (12m)', 'Año (12m)') : moN(n)}</button>`).join('')}</div><button class="btn small" data-act="summary">🖨 ${L('One-page summary', 'Resumen PDF')}</button></div>`;
-  if (!ks.length) return `<div class="secthead"><h2>${L('Insights', 'Informes')}</h2>${nav}</div>${emptyCard()}`;
+  if (!ks.length) return `<div class="secthead"><h2>${L('Insights', 'Informes')}</h2>${nav}</div>${emptyCard()}${cloudTrendsSection()}`;
 
   const rows = ks.map((x) => {
     const T = totals(S, x, Store.memo);
@@ -315,6 +316,7 @@ export function vInsights() {
 
   return `<div class="secthead"><h2>${L('Insights', 'Informes')} · ${ks.length === 1 ? kLabel(ks[0]) : `${kShort(ks[0])} – ${kShort(ks[ks.length - 1])}`}</h2>${nav}</div>
     ${yearReviewBanner}
+    ${cloudTrendsSection()}
     <div class="figs cf3 f4"><div class="fig"><b>${fm(totInc / rows.length)}</b><span>${L('Average income', 'Ingreso promedio')}</span></div><div class="fig"><b>${fm(totSpent / rows.length)}</b><span>${L('Average spent', 'Gasto promedio')}</span></div><div class="fig"><b>${rate}%</b><span>${L('Of income saved', 'Del ingreso ahorrado')}</span></div><div class="fig"><b>${topCat ? esc(catLabel(topCat)) : '—'}</b><span>${L('Biggest spending category', 'Mayor categoría de gasto')}</span></div></div>
     <div class="grid2 sect">${needsWantsCard(ks)}${subRadarCard(cur)}</div>
     <section class="sect card-panel sankey-card">

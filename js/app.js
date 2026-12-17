@@ -1,5 +1,6 @@
 /* Main application coordinator: chrome, 5-hub + mobile bottom nav, URL shortcuts & Web Share Target, events, midnight watcher, SW updates */
-import { DAY, HUB_KEYS, LANGUAGES } from './constants.js';
+import { CLOUD_ENABLED, DAY, HUB_KEYS, LANGUAGES } from './constants.js';
+import { Cloud, initCloud, isShared, onCloudChange } from './sync.js';
 import { exportBillsICS, exportModal, importModal, openBackup, saveBackup, summaryModal } from './backup.js';
 import { verifyPin } from './crypto.js';
 import { guessDailyCategory } from './csv.js';
@@ -20,6 +21,7 @@ import {
   linkText, logModal, makeFav, parseAmountField, registerSettingsHooks, settingsModal, useFav, wrapUpModal,
 } from './ui/forms.js';
 import { closeModal, openModal } from './ui/modal.js';
+import { wireCloudTrends } from './ui/cloud-reports.js';
 import { isOnboardingOpen, onboarding } from './ui/onboarding.js';
 import { DailyUI, vDaily, wireDaily } from './views/daily.js';
 import { BillCalUI, DebtSimUI, extraVals, getDebtRows, renderDebtSimSummary, vForecast, whatIf } from './views/forecast.js';
@@ -165,6 +167,7 @@ function needsBackupReminder() {
   if (S.example) return false;
   const now = Date.now();
   if (st.backupSnoozeUntil && st.backupSnoozeUntil > now) return false;
+  if (Cloud.user && Cloud.status === 'synced') return false; // the cloud copy is the backup
   const realMonths = Object.values(S.months).filter(hasAny);
   if (!realMonths.length) return false;
   if (st.lastBackupAt) return now - st.lastBackupAt > 30 * DAY;
@@ -218,6 +221,31 @@ function renderBanners() {
   $('#banner').innerHTML = parts.join('');
 }
 
+function updateSyncPill() {
+  const sy = $('#sync');
+  if (!sy) return;
+  const err = Store.storageError;
+  const c = Cloud.user || Cloud.status === 'connecting' ? Cloud.status : 'local';
+  const state = err ? 'error' : c;
+  const text = {
+    error: '⚠ ' + (err ? L('Not saving', 'Sin guardar') : L('Sync problem', 'Error de sincronización')),
+    local: '📱 ' + L('Local', 'Local'),
+    connecting: '⏳ ' + L('Connecting', 'Conectando'),
+    syncing: '⏳ ' + L('Syncing', 'Sincronizando'),
+    synced: '☁️ ' + (isShared() ? L('Shared', 'Compartido') : L('Synced', 'Sincronizado')),
+    offline: '📴 ' + L('Offline', 'Sin conexión'),
+  }[state] || '📱 ' + L('Local', 'Local');
+  sy.dataset.s = state;
+  sy.textContent = text;
+  sy.title = err
+    ? L('Browser storage is full or blocked. Save a backup file from Settings.', 'El almacenamiento del navegador está lleno o bloqueado. Guarda una copia desde Ajustes.')
+    : state === 'local'
+      ? (CLOUD_ENABLED ? L('Saved on this device only. Tap to sync across devices.', 'Guardado solo en este dispositivo. Toca para sincronizar entre dispositivos.') : L('Saved locally on this device and works offline.', 'Guardado localmente en este dispositivo y funciona sin conexión.'))
+      : state === 'error' ? Cloud.error
+        : state === 'offline' ? L('Offline. Your changes are saved here and will sync when you reconnect.', 'Sin conexión. Tus cambios se guardan aquí y se sincronizarán al reconectar.')
+          : L('Saved on this device and in your secure cloud account.', 'Guardado en este dispositivo y en tu cuenta segura en la nube.');
+}
+
 function renderHeader(T) {
   const S = Store.S;
   const cur = Store.cur;
@@ -233,15 +261,7 @@ function renderHeader(T) {
     ? `${kLabel(cur)} · ${T.left < -0.005 ? fm(-T.left) + ' ' + L('over plan', 'por encima del plan') : fm(T.left) + ' ' + L('left to assign', 'por asignar')}`
     : `${kLabel(cur)} · ${L('not planned yet', 'sin planificar')}`;
 
-  const sy = $('#sync');
-  if (sy) {
-    const err = Store.storageError;
-    sy.dataset.s = err ? 'error' : 'local';
-    sy.textContent = err ? '⚠ ' + L('Not saving', 'Sin guardar') : '📱 ' + L('Local', 'Local');
-    sy.title = err
-      ? L('Browser storage is full or blocked. Save a backup file from Settings.', 'El almacenamiento del navegador está lleno o bloqueado. Guarda una copia desde Ajustes.')
-      : L('Saved locally on this device and works offline.', 'Guardado localmente en este dispositivo y funciona sin conexión.');
-  }
+  updateSyncPill();
 
   $('#selM').innerHTML = [...Array(12)].map((_, i) => `<option value="${i}"${i === m ? ' selected' : ''}>${mName(i)}</option>`).join('');
   const ys = Object.keys(S.months).map((k) => +k.slice(0, 4));
@@ -351,7 +371,7 @@ function render(reason = 'render') {
   if (hub === 'home') wireMoneyBar(main);
   if (hub === 'daily') wireDaily();
   if (hub === 'forecast' && Store.S.settings.forecastSub === 'cashflow') drawCF();
-  if (hub === 'insights') { wireReportsChart(main); drawSankey(main); drawNetWorth(main); }
+  if (hub === 'insights') { wireReportsChart(main); drawSankey(main); drawNetWorth(main); wireCloudTrends(main, render); }
   labelStackedTables(main);
 
   if (fk) {
@@ -1108,6 +1128,26 @@ if (Store.S.settings.pinLock) showLockScreen();
 setTimeout(() => rcGC().catch(() => {}), 4000);
 setTimeout(() => flushFeedbackQueue().catch(() => {}), 5000);
 window.addEventListener('online', () => { flushFeedbackQueue().catch(() => {}); });
+
+/* Cloud sync: header pill, tap to open Account & sync */
+let lastMembers = '';
+onCloudChange(() => {
+  updateSyncPill();
+  const sig = Cloud.members.map((m) => m.user_id + ':' + (m.display_name || '')).join('|');
+  if (sig !== lastMembers) { lastMembers = sig; render(); } // partner names appear on their entries
+});
+if (CLOUD_ENABLED) {
+  const sy = $('#sync');
+  if (sy) {
+    sy.setAttribute('role', 'button');
+    sy.tabIndex = 0;
+    sy.style.cursor = 'pointer';
+    const open = () => settingsModal('cloud');
+    sy.onclick = open;
+    sy.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+  }
+  initCloud();
+}
 
 if (!Store.S.settings.onboarded) {
   if (!isOnboardingOpen()) onboarding();

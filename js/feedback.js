@@ -1,5 +1,5 @@
-/* User Feedback module: sends comments to Google Sheets (via Apps Script Web App), with offline queue & zero financial data */
-import { APP_VERSION, FEEDBACK_ENDPOINT, FEEDBACK_ISSUES_URL } from './constants.js';
+/* User Feedback module: sends comments to the Supabase feedback table (or a Google Sheet via Apps Script), with offline queue & zero financial data */
+import { APP_VERSION, CLOUD_ENABLED, FEEDBACK_ENDPOINT, FEEDBACK_ISSUES_URL, SUPABASE_ANON_KEY, SUPABASE_URL } from './constants.js';
 import { esc, getLang, L } from './i18n.js';
 import { Store } from './storage.js';
 import { closeModal, openModal } from './ui/modal.js';
@@ -79,15 +79,52 @@ export async function postFeedbackToSheet(payload, endpoint = FEEDBACK_ENDPOINT,
   }
 }
 
-export async function submitFeedback(fields, { endpoint = FEEDBACK_ENDPOINT, fetchImpl, storage } = {}) {
+/* Saves one payload in the Supabase feedback table with a plain REST call (no library needed).
+   Unlike the sheet, this gives a real answer: 201 means it was stored. The table only accepts inserts,
+   so nobody can read other people's feedback with the public key. */
+export async function postFeedbackToSupabase(payload, { url = SUPABASE_URL, key = SUPABASE_ANON_KEY, fetchImpl = typeof fetch !== 'undefined' ? fetch : null } = {}) {
+  if (!url || !key || !fetchImpl) return { ok: false, reason: 'unconfigured' };
+  let res;
+  try {
+    res = await fetchImpl(`${url.replace(/\/$/, '')}/rest/v1/feedback`, {
+      method: 'POST',
+      headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        type: payload.type,
+        rating: payload.rating || null,
+        message: payload.message,
+        contact: payload.contact || null,
+        lang: payload.lang,
+        version: payload.version,
+        device: payload.device,
+      }),
+    });
+  } catch (err) {
+    return { ok: false, reason: 'network', error: err };
+  }
+  if (res.ok) return { ok: true };
+  let msg = '';
+  try { msg = (await res.json()).message || ''; } catch {}
+  // 5xx is the server's problem: keep it and retry later. 4xx (too many, too long) will never succeed.
+  return { ok: false, reason: res.status >= 500 ? 'network' : 'rejected', status: res.status, message: msg };
+}
+
+/* Picks where feedback goes: Supabase when the database is set up, otherwise the Google Sheet */
+function defaultTransport(endpoint, fetchImpl) {
+  if (CLOUD_ENABLED && endpoint === FEEDBACK_ENDPOINT) return (p) => postFeedbackToSupabase(p, fetchImpl ? { fetchImpl } : {});
+  return endpoint ? (p) => postFeedbackToSheet(p, endpoint, fetchImpl) : null;
+}
+
+export async function submitFeedback(fields, { endpoint = FEEDBACK_ENDPOINT, fetchImpl, storage, send = defaultTransport(endpoint, fetchImpl) } = {}) {
   const payload = buildFeedbackPayload(fields);
   if (!payload.message) return { ok: false, reason: 'empty' };
-  if (!endpoint) return { ok: false, reason: 'unconfigured', payload };
+  if (!send) return { ok: false, reason: 'unconfigured', payload };
 
   const online = typeof navigator === 'undefined' || navigator.onLine !== false;
   if (online) {
-    const res = await postFeedbackToSheet(payload, endpoint, fetchImpl);
+    const res = await send(payload);
     if (res.ok) return { ok: true, sent: true, payload };
+    if (res.reason === 'rejected') return { ok: false, reason: 'rejected', message: res.message, payload };
   }
 
   // Queue locally for automatic retry when back online
@@ -97,8 +134,8 @@ export async function submitFeedback(fields, { endpoint = FEEDBACK_ENDPOINT, fet
   return { ok: true, queued: true, payload };
 }
 
-export async function flushFeedbackQueue({ endpoint = FEEDBACK_ENDPOINT, fetchImpl, storage } = {}) {
-  if (!endpoint) return 0;
+export async function flushFeedbackQueue({ endpoint = FEEDBACK_ENDPOINT, fetchImpl, storage, send = defaultTransport(endpoint, fetchImpl) } = {}) {
+  if (!send) return 0;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0;
   const q = loadFeedbackQueue(storage);
   if (!q.length) return 0;
@@ -106,9 +143,9 @@ export async function flushFeedbackQueue({ endpoint = FEEDBACK_ENDPOINT, fetchIm
   const remaining = [];
   let sent = 0;
   for (const item of q) {
-    const res = await postFeedbackToSheet(item, endpoint, fetchImpl);
+    const res = await send(item);
     if (res.ok) sent++;
-    else remaining.push(item);
+    else if (res.reason !== 'rejected') remaining.push(item);
   }
   saveFeedbackQueue(remaining, storage);
   return sent;
@@ -134,7 +171,7 @@ export function feedbackModal() {
   let type = 'idea';
   let rating = 0;
   const pendingCount = loadFeedbackQueue().length;
-  const configured = Boolean(FEEDBACK_ENDPOINT);
+  const configured = Boolean(FEEDBACK_ENDPOINT || CLOUD_ENABLED);
 
   openModal(
     `<form id="fbf" novalidate>
@@ -225,6 +262,11 @@ export function feedbackModal() {
           closeModal();
           Store.toast(L('You’re offline — feedback saved locally and will send automatically next time.', 'Sin conexión: tu comentario se guardó y se enviará automáticamente al volver a conectarte.'));
           return;
+        }
+        if (res.reason === 'rejected') {
+          return err(res.message && /too many/i.test(res.message)
+            ? L('You’ve sent several messages in a row. Please try again in a few minutes.', 'Has enviado varios mensajes seguidos. Inténtalo de nuevo en unos minutos.')
+            : L('That message couldn’t be sent. Try making it shorter.', 'No se pudo enviar ese mensaje. Prueba a acortarlo.'));
         }
         if (res.reason === 'unconfigured') {
           const ghUrl = buildGitHubIssueUrl(res.payload);

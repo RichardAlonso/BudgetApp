@@ -17,7 +17,7 @@ function mergeLogs(a = [], b = []) {
   return [...byId.values()].sort((x, y) => (x.date || '').localeCompare(y.date || ''));
 }
 
-function mergeMonth(localM, incM, stats) {
+export function mergeMonth(localM, incM, stats = { dailyAdded: 0, expensesAdded: 0, incomesAdded: 0 }) {
   const out = clone(localM);
   const incNewer = (+incM._t || 0) > (+localM._t || 0);
   out._t = Math.max(+localM._t || 0, +incM._t || 0, Date.now());

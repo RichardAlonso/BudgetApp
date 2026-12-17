@@ -2,10 +2,17 @@
 
 export const STORAGE_KEY = 'monthly-budget-planner-v1';
 export const DAY = 86400000;
-export const APP_VERSION = '3.6';
+export const APP_VERSION = '4.0';
 
 /* Deployed Google Apps Script Web App URL for saving user feedback into Google Sheets (see scripts/google-sheet-feedback.gs) */
 export const FEEDBACK_ENDPOINT = 'https://script.google.com/macros/s/AKfycbz_q7c9L0V3HJ4TNzgJrpOZIeVdKJHlhAkyxKk62sy3Is-elOIsMDnb-eJylwAw1l4oqQ/exec';
+/* Supabase cloud sync (optional). Paste your project's URL and its public "anon" key from
+   Supabase → Project Settings → API. The anon key is meant to be public: Row Level Security in
+   supabase/migrations decides what each signed-in person can see. Leave empty to stay 100% local. */
+export const SUPABASE_URL = 'https://mgrdkisguywpzspvvmkw.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_lWc1mtWQVFrHKGIEehJjAQ_eQig9J7v';
+export const CLOUD_ENABLED = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+
 export const FEEDBACK_ISSUES_URL = 'https://github.com/RichardAlonso/BudgetApp/issues/new';
 
 export const LANGUAGES = {

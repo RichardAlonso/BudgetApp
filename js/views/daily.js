@@ -10,9 +10,17 @@ import {
 import { guessDailyCategory } from '../csv.js';
 import { rcGallery, rcThumb } from '../receipts.js';
 import { Store } from '../storage.js';
+import { authorTag, isShared, memberName } from '../sync.js';
 import { addDaily, catChips, clearDraft, DRAFT_QA_KEY, favRow, linkText, loadDraft, parseAmountField, saveDraft, wireMathInput } from '../ui/forms.js';
 import { parseVoiceExpense, startVoiceCapture, supportsVoice } from '../voice.js';
 import { editIcon, greetingCard, limitBox } from './home.js';
+
+/* In a shared budget, show who added an entry when it wasn't you */
+function byWho(x) {
+  if (!x.by || !isShared() || x.by === authorTag()) return '';
+  const n = memberName(x.by);
+  return n ? ` · <span class="by">${L('by {name}', 'por {name}', { name: esc(n) })}</span>` : '';
+}
 
 export const DailyUI = {
   selDay: null,
@@ -104,7 +112,7 @@ export function vDaily() {
     ? `<ul class="dentries">${items.map((x) => {
       const dc = dcOf(S, x.cat);
       const isRef = !!x.refund;
-      return `<li><span class="dbadge" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><div><b>${esc(x.note || dcName(dc, lang))}${isRef ? ` <span class="badge ref">↩ ${L('Refund', 'Reembolso')}</span>` : ''}</b><span class="mute">${esc(dcName(dc, lang))}${linkSid(S, cur, x.cat) ? '' : ` · ${L('no budget line', 'sin partida')}`}${x.rc && x.rc.length ? ` <button class="rcchip" data-act="rcv" data-id="${esc(x.id)}" aria-label="${L('View', 'Ver')} ${rcN(x.rc.length)}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>` : ''}</span></div><span class="num${isRef ? ' ok' : ''}">${isRef ? '+' : ''}${fm(Math.abs(x.amt))}</span>${isRef ? '<span></span>' : `<button class="iconb star" data-act="mkfav" data-id="${esc(x.id)}" aria-label="${L('Save as favorite', 'Guardar como favorito')}" title="${L('Save as favorite', 'Guardar como favorito')}">☆</button>`}<button class="iconb" data-act="dedit" data-id="${esc(x.id)}" aria-label="${L('Edit', 'Editar')}">${editIcon}</button><button class="iconb" data-act="ddel" data-id="${esc(x.id)}" aria-label="${L('Delete', 'Eliminar')}">×</button></li>`;
+      return `<li><span class="dbadge" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><div><b>${esc(x.note || dcName(dc, lang))}${isRef ? ` <span class="badge ref">↩ ${L('Refund', 'Reembolso')}</span>` : ''}</b><span class="mute">${esc(dcName(dc, lang))}${byWho(x)}${linkSid(S, cur, x.cat) ? '' : ` · ${L('no budget line', 'sin partida')}`}${x.rc && x.rc.length ? ` <button class="rcchip" data-act="rcv" data-id="${esc(x.id)}" aria-label="${L('View', 'Ver')} ${rcN(x.rc.length)}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>` : ''}</span></div><span class="num${isRef ? ' ok' : ''}">${isRef ? '+' : ''}${fm(Math.abs(x.amt))}</span>${isRef ? '<span></span>' : `<button class="iconb star" data-act="mkfav" data-id="${esc(x.id)}" aria-label="${L('Save as favorite', 'Guardar como favorito')}" title="${L('Save as favorite', 'Guardar como favorito')}">☆</button>`}<button class="iconb" data-act="dedit" data-id="${esc(x.id)}" aria-label="${L('Edit', 'Editar')}">${editIcon}</button><button class="iconb" data-act="ddel" data-id="${esc(x.id)}" aria-label="${L('Delete', 'Eliminar')}">×</button></li>`;
     }).join('')}</ul>`
     : `<p class="mute dempty">${DailyUI.selDay > todayStr ? L('Nothing planned for this day.', 'Nada previsto para este día.') : L('No spending this day. A good day!', 'Sin gastos este día. ¡Buen día!')}</p>`;
 
