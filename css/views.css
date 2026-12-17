@@ -1609,6 +1609,14 @@ td .rcchip { margin: 6px 0 0; }
 .cloud-members .av { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--soft); color: var(--acc); font-weight: 700; font-size: 14px; flex: none; }
 .invite { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .invite code { font-size: 22px; font-weight: 700; letter-spacing: .15em; padding: 4px 12px; border-radius: 10px; background: var(--panel); user-select: all; }
+.cloud-signin { display: grid; gap: 2px; border: 1px solid var(--rule); border-radius: 14px; padding: 4px 14px; }
+.cs-row { display: flex; align-items: center; gap: 10px; min-height: 48px; border-bottom: 1px solid var(--rule); }
+.cs-row:last-of-type { border-bottom: 0; }
+.cs-row > span { color: var(--mute); font-size: 14px; min-width: 84px; }
+.cs-row > b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.cs-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0 12px; border-bottom: 1px solid var(--rule); }
+.cs-form input:not([hidden]) { flex: 1 1 180px; min-width: 0; }
+.cs-form small { flex-basis: 100%; font-size: 13px; }
 .cloud-join { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .cloud-join label { flex: 1 1 200px; }
 .cloud-join input { text-transform: uppercase; letter-spacing: .1em; }

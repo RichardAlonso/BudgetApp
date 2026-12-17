@@ -44,6 +44,10 @@
 .wel-lang { position: relative; display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border-radius: 99px; background: rgba(246, 241, 231, .12); font: 600 13px/1 var(--bf); letter-spacing: .06em; }
 .wel-lang select { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font-size: 16px; }
 .wel-lang:focus-within { outline: 2px solid var(--paper); outline-offset: 2px; }
+.wel-tools { display: inline-flex; align-items: center; gap: 8px; }
+.wel-get { appearance: none; border: 0; cursor: pointer; height: 36px; padding: 0 14px; border-radius: 99px; background: var(--paper); color: var(--deep); font: 600 13px/1 var(--bf); white-space: nowrap; box-shadow: 0 6px 18px -10px rgba(0, 0, 0, .6); }
+.wel-get:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
+@media (max-width: 360px) { .wel-mark { font-size: 0; } }
 
 .wel-hero { position: relative; z-index: 1; align-self: center; display: grid; gap: 18px; padding: 28px 0 8px; max-width: 720px; }
 .wel-kicker { margin: 0; font: 600 12px/1.2 var(--bf); text-transform: uppercase; letter-spacing: .18em; opacity: .75; animation: rise .7s .1s ease both; }
@@ -135,6 +139,48 @@
 .as .wbtn.primary { background: var(--acc); color: var(--accink, #fff); box-shadow: 0 12px 26px -14px color-mix(in srgb, var(--acc) 80%, #000); }
 .as .wbtn:focus-visible { outline: 3px solid color-mix(in srgb, var(--acc) 40%, transparent); outline-offset: 2px; }
 .as-perks { list-style: none; padding: 0; margin: 28px 0 0; display: grid; gap: 12px; color: var(--mute); font-size: 15px; }
+
+/* Email / username / password forms */
+.as-form { display: grid; gap: 4px; }
+.as-field { display: grid; gap: 6px; margin-top: 10px; }
+.as-field:first-child { margin-top: 0; }
+.as-lbl { font: 600 14px/1.2 var(--bf); color: var(--ink); }
+.as-lbl i { font-style: normal; font-weight: 500; color: var(--mute); margin-inline-start: 4px; }
+.as-form .as-input { height: 54px; font-size: 17px; border-radius: 14px; }
+.as-pw, .as-at { position: relative; display: block; }
+.as-pw .as-input { padding-inline-end: 56px; }
+.as-eye { position: absolute; inset-block: 5px; inset-inline-end: 5px; width: 46px; border: 0; border-radius: 10px; background: transparent; color: var(--mute); cursor: pointer; display: grid; place-items: center; }
+.as-eye:hover { color: var(--ink); background: var(--panel); }
+.as-eye:focus-visible { outline: 2px solid var(--acc); }
+.as-eye svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.as-at b { position: absolute; inset-inline-start: 18px; top: 50%; transform: translateY(-50%); color: var(--mute); font: 500 17px/1 var(--bf); pointer-events: none; }
+.as-at .as-input { padding-inline-start: 38px; }
+.as-small { display: block; color: var(--mute); font-size: 13px; line-height: 1.35; min-height: 18px; }
+.as-small.ok, .as-small[data-s="ok"] { color: var(--acc); }
+.as-small[data-s="taken"] { color: var(--bad); }
+.as-forgot { display: flex; justify-content: flex-end; margin-top: -2px; }
+.as-forgot .as-link { padding: 8px 2px; font-size: 14px; }
+.as-form .as-err { margin: 4px 2px 4px; }
+.as-form .as-err:empty { min-height: 8px; }
+.as-note { margin: 10px 0 18px; padding: 12px 14px; border-radius: 12px; background: color-mix(in oklab, var(--acc) 10%, var(--bg)); color: var(--ink); font-size: 15px; line-height: 1.4; }
+.as-hint-box { margin: 0 0 12px; color: var(--mute); font-size: 14px; line-height: 1.4; }
+.as-gap-sm { height: 22px; }
+.as-or { display: flex; align-items: center; gap: 12px; margin: 22px 0 14px; color: var(--mute); font-size: 13px; text-transform: uppercase; letter-spacing: .1em; }
+.as-or::before, .as-or::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+.as .wbtn.ghost { background: var(--panel); color: var(--ink); border: 1.5px solid var(--rule); min-height: 52px; font-size: 16px; }
+.as-switch { margin: 18px 0 0; text-align: center; color: var(--mute); font-size: 15px; }
+.as-switch .as-link { padding: 8px 4px; }
+
+/* Install sheet */
+.in-pane { text-align: start; }
+.in-icon img { width: 72px; height: 72px; border-radius: 18px; box-shadow: 0 14px 30px -16px rgba(0, 0, 0, .55); margin-bottom: 18px; display: block; }
+.in-perks { list-style: none; padding: 0; margin: 16px 0 22px; display: grid; gap: 8px; color: var(--mute); font-size: 15px; }
+.in-steps { counter-reset: st; list-style: none; padding: 0; margin: 0 0 18px; display: grid; gap: 10px; }
+.in-steps li { counter-increment: st; display: grid; grid-template-columns: 32px 1fr; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 16px; background: var(--panel); border: 1px solid var(--rule); font-size: 16px; line-height: 1.4; }
+.in-steps li::before { content: counter(st); width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--acc); color: var(--accink, #fff); font: 700 15px/1 var(--bf); }
+.in-steps .ig { width: 20px; height: 20px; vertical-align: -4px; fill: none; stroke: var(--acc); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.in-steps .ig circle { fill: var(--acc); stroke: none; }
+.in-foot { margin-top: 6px; }
 
 /* One real input under six boxes: paste and "fill from Mail/Messages" just work */
 .otp { position: relative; cursor: text; }

@@ -2,7 +2,7 @@
 
 The app works fully offline without this. Connecting a Supabase project adds:
 
-- **Sign-in with a 6-digit email code.** No passwords. Works inside the installed app.
+- **Sign-in with email (or username) and password.** New accounts confirm their email once with a 6-digit code. "Forgot password?" and "Email me a sign-in code" also use 6-digit codes, because codes work inside the installed app and links don't.
 - **Sync across devices.** Each device keeps a full offline copy, and changes upload a moment later.
 - **Shared budgets.** A partner joins with an invite code, sees changes live, and entries show who added them.
 - **Long-term trends** (Insights → Long-term trends). These cover every month, from every device and partner.
@@ -19,6 +19,7 @@ The app works fully offline without this. Connecting a Supabase project adds:
 | `budget_doc_versions` | The last 30 earlier copies of each month | Its members |
 | `month_summaries` | Totals per month, used for Trends | Its members |
 | `profiles` | Name, language and colors (these follow the person) | Only that person |
+| `usernames` | Optional usernames for sign-in | Nobody directly. `login_email()` returns the account's email only when the password is right; failed tries are limited per username and per network address |
 | `feedback` | Messages sent from the app | Nobody through the app; the owner reads it in the dashboard |
 
 Every table has Row Level Security. The publishable (anon) key in `js/constants.js` is public by design. It cannot read anything without a signed-in member, and even then only that member's own budget. Receipt photos and device settings (PIN lock, etc.) never leave the device.
@@ -32,8 +33,8 @@ Every table has Row Level Security. The publishable (anon) key in `js/constants.
    - **Authentication → URL Configuration:**
      - Site URL: `https://richardalonso.github.io/BudgetApp/`.
      - Add the same address under Redirect URLs.
-   - **Authentication → Emails → Templates:** in both *Confirm signup* and *Magic link*, include `{{ .Token }}`. Copy `supabase/templates/code.html`. On the free plan this is only possible after step 3 (your own email sender). Until then, the email contains a sign-in link, which also works.
-   - **Authentication → Providers → Email:** turn on, with an email code length of 6.
+   - **Authentication → Emails → Templates:** in *Confirm signup* and *Magic link*, include `{{ .Token }}` (copy `supabase/templates/code.html`); in *Reset password*, copy `supabase/templates/recovery.html`. On the free plan this is only possible after step 3 (your own email sender). Until then, the email contains a sign-in link, which also works.
+   - **Authentication → Providers → Email:** turn on, with *Confirm email* on, an email code length of 6 and a minimum password length of 8.
 3. **Send real emails (needed before inviting other people).** Supabase's built-in sender is for testing only. It sends a few emails an hour, and only to your Supabase team's addresses.
    - Set up a free SMTP sender, for example Resend, Brevo or Amazon SES.
    - Add it under **Authentication → Emails → SMTP Settings**.
@@ -46,5 +47,8 @@ Every table has Row Level Security. The publishable (anon) key in `js/constants.
 
 - `migrations/20261217000000_init.sql`: tables, security rules, household actions, and versioned saves (`push_docs`).
 - `migrations/20261217010000_reports_history.sql`: month summaries, `budget_report()`, change history, `recent_activity()`, and `app_stats`.
-- `config.jsonc`: auth settings (site URL, 6-digit codes, email templates).
-- `templates/code.html`: the sign-in email.
+- `migrations/20261217020000_hardening.sql`: tighter function permissions and indexes.
+- `migrations/20261217030000_usernames.sql`: optional usernames, username sign-in (`login_email()`) with a limit on failed tries.
+- `config.jsonc`: auth settings (site URL, 6-digit codes, password length, email templates).
+- `templates/code.html`: the sign-up and sign-in code email.
+- `templates/recovery.html`: the password reset code email.

@@ -1,14 +1,41 @@
-/* Settings → Account & sync: sign in with an email code, see sync status, share the budget with a partner */
+/* Settings → Account & sync: sign-in details (username, password), see sync status, share the budget with a partner */
 import { esc, L, lDate } from '../i18n.js';
 import {
-  Cloud, deleteCloudData, joinPartner, leaveShared, rotateInviteCode, signOutCloud, syncNow,
+  Cloud, deleteCloudData, getMyUsername, joinPartner, leaveShared, rotateInviteCode, setMyUsername, setNewPassword, signOutCloud, syncNow,
 } from '../sync.js';
 import { Store } from '../storage.js';
 import { closeModal, confirmDialog } from './modal.js';
 import { openAuth } from './auth.js';
 import { activityBox, wireActivity } from './cloud-reports.js';
 
-const ui = { busy: false, msg: '', err: '' };
+const ui = { busy: false, msg: '', err: '', edit: '', uname: undefined, unameFor: null };
+const MIN_PW = 8;
+const USER_RE = /^[a-z0-9][a-z0-9_.]{2,19}$/;
+
+function signInBox() {
+  const u = ui.unameFor === Cloud.user.id ? ui.uname : undefined;
+  const uText = u === undefined ? '…' : u ? `@${esc(u)}` : `<span class="mute">${L('Not set', 'Sin definir')}</span>`;
+  return `<h3 class="seth">🔑 ${L('How you sign in', 'Cómo inicias sesión')}</h3>
+    <div class="cloud-signin">
+      <div class="cs-row"><span>${L('Email', 'Correo')}</span><b>${esc(Cloud.user.email || '')}</b></div>
+      <div class="cs-row"><span>${L('Username', 'Usuario')}</span><b id="cUname">${uText}</b>${ui.edit === 'user' ? '' : `<button type="button" class="btn small" id="cUEdit">${u ? L('Change', 'Cambiar') : L('Set', 'Elegir')}</button>`}</div>
+      ${ui.edit === 'user' ? `<form id="cfUser" class="cs-form" novalidate>
+        <label class="sr" for="cUser">${L('Username', 'Usuario')}</label>
+        <input id="cUser" maxlength="20" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="${L('yourname', 'tunombre')}" value="${esc(u || '')}">
+        <button class="btn primary" id="cUSave"${ui.busy ? ' disabled' : ''}>${L('Save', 'Guardar')}</button><button type="button" class="btn ghost" data-cancel>${L('Cancel', 'Cancelar')}</button>
+        ${u ? `<button type="button" class="btn small ghost" id="cURemove">${L('Remove username', 'Quitar usuario')}</button>` : ''}
+        <small class="mute">${L('3 to 20 letters, numbers, dots or underscores. Sign in with it instead of your email.', 'De 3 a 20 letras, números, puntos o guiones bajos. Úsalo para entrar en lugar de tu correo.')}</small>
+      </form>` : ''}
+      <div class="cs-row"><span>${L('Password', 'Contraseña')}</span><b aria-hidden="true">••••••••</b>${ui.edit === 'pw' ? '' : `<button type="button" class="btn small" id="cPEdit">${L('Set or change', 'Elegir o cambiar')}</button>`}</div>
+      ${ui.edit === 'pw' ? `<form id="cfPw" class="cs-form" novalidate>
+        <input type="email" autocomplete="username" value="${esc(Cloud.user.email || '')}" hidden readonly>
+        <label class="sr" for="cPw">${L('New password', 'Contraseña nueva')}</label>
+        <input id="cPw" type="password" autocomplete="new-password" placeholder="${L('New password', 'Contraseña nueva')}">
+        <button class="btn primary" id="cPSave"${ui.busy ? ' disabled' : ''}>${L('Save', 'Guardar')}</button><button type="button" class="btn ghost" data-cancel>${L('Cancel', 'Cancelar')}</button>
+        <small class="mute">${L('At least {n} characters. Signed up with an email code? Set one here to sign in with a password.', 'Al menos {n} caracteres. ¿Te registraste con un código? Elige una aquí para entrar con contraseña.', { n: MIN_PW })}</small>
+      </form>` : ''}
+    </div>`;
+}
 
 export function cloudStatusText() {
   switch (Cloud.status) {
@@ -42,7 +69,7 @@ export function cloudTabBody() {
   const h = Cloud.household;
   return `<div class="cloud">
     <div class="cloud-status" data-s="${esc(Cloud.status)}"><span class="dot" aria-hidden="true"></span><span role="status">${esc(cloudStatusText())}</span><span class="sp"></span><button type="button" class="btn small" id="cSync">${L('Sync now', 'Sincronizar')}</button></div>
-    <p class="mute" style="margin:6px 0 0;font-size:14px">${L('Signed in as {email}', 'Sesión iniciada como {email}', { email: `<b>${esc(Cloud.user.email || '')}</b>` })}</p>
+    ${signInBox()}
 
     <h3 class="seth">👫 ${shared ? L('Shared budget', 'Presupuesto compartido') : L('Share with a partner', 'Comparte con tu pareja')}</h3>
     ${h ? `<ul class="cloud-members">${Cloud.members.map((m) => `<li><span class="av" aria-hidden="true">${esc((m.display_name || '?').slice(0, 1).toUpperCase())}</span><b>${esc(m.display_name || L('No name yet', 'Sin nombre aún'))}</b>${m.user_id === me ? ` <span class="mute">(${L('you', 'tú')})</span>` : ''}${m.role === 'owner' ? ` <span class="badge">${L('Owner', 'Propietario')}</span>` : ''}<span class="mute" style="margin-inline-start:auto;font-size:13px">${L('since {date}', 'desde {date}', { date: lDate(m.joined_at) })}</span></li>`).join('')}</ul>` : ''}
@@ -84,6 +111,41 @@ export function wireCloudTab(d, redraw) {
 
   if (!Cloud.user) return;
   q('#cSync').onclick = () => run(() => syncNow());
+
+  if (ui.unameFor !== Cloud.user.id) {
+    const uid = Cloud.user.id;
+    ui.unameFor = uid;
+    ui.uname = undefined;
+    getMyUsername().then((u) => { if (ui.unameFor === uid) { ui.uname = u || ''; redraw(); } }).catch(() => { if (ui.unameFor === uid) { ui.uname = ''; redraw(); } });
+  }
+  const editor = (which, focus) => () => { ui.edit = which; ui.err = ''; ui.msg = ''; redraw(); setTimeout(() => d.querySelector(focus)?.focus(), 30); };
+  q('#cUEdit')?.addEventListener('click', editor('user', '#cUser'));
+  q('#cPEdit')?.addEventListener('click', editor('pw', '#cPw'));
+  d.querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = () => { ui.edit = ''; ui.err = ''; redraw(); }));
+  q('#cfUser')?.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const v = q('#cUser').value.trim().toLowerCase().replace(/^@/, '');
+    if (!USER_RE.test(v) || /\.\./.test(v)) { ui.err = L('Usernames are 3 to 20 letters, numbers, dots or underscores.', 'El usuario debe tener de 3 a 20 letras, números, puntos o guiones bajos.'); redraw(); return; }
+    run(async () => {
+      try { ui.uname = (await setMyUsername(v)) || ''; } catch (err) {
+        throw new Error(/taken/i.test(err?.message || '') ? L('That username is taken. Try another.', 'Ese usuario ya está en uso. Prueba otro.') : err?.message);
+      }
+      ui.edit = '';
+    }, L('Username saved. You can sign in with @{u}.', 'Usuario guardado. Puedes entrar con @{u}.', { u: v }));
+  });
+  q('#cURemove')?.addEventListener('click', () => run(async () => { await setMyUsername(''); ui.uname = ''; ui.edit = ''; }, L('Username removed.', 'Usuario eliminado.')));
+  q('#cfPw')?.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const v = q('#cPw').value;
+    if (v.length < MIN_PW) { ui.err = L('Use at least {n} characters for your password.', 'Usa al menos {n} caracteres en tu contraseña.', { n: MIN_PW }); redraw(); return; }
+    run(async () => {
+      try { await setNewPassword(v); } catch (err) {
+        const m = err?.message || '';
+        throw new Error(/different from the old/i.test(m) ? L('Choose a password you haven’t used here before.', 'Elige una contraseña que no hayas usado aquí.') : /least|weak|short/i.test(m) ? L('Use at least {n} characters for your password.', 'Usa al menos {n} caracteres en tu contraseña.', { n: MIN_PW }) : m);
+      }
+      ui.edit = '';
+    }, L('Password saved. Use it to sign in on any device.', 'Contraseña guardada. Úsala para entrar en cualquier dispositivo.'));
+  });
   wireActivity(d);
   q('#cCopy')?.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(Cloud.household.invite_code); Store.toast(L('Code copied', 'Código copiado')); } catch {}

@@ -2,7 +2,7 @@
    HTML & JS/CSS use network-first so GitHub Pages updates appear quickly, falling back to cache offline.
    Icons and Google Fonts use cache-first with background revalidation. Bump V whenever CORE changes.
    Requests to Supabase (another origin) are never cached; js/vendor/supabase.js is cached on first use. */
-const V = 'budget-v4.0.1';
+const V = 'budget-v4.1.0';
 const SHARE_CACHE = 'budget-share-inbox';
 const CORE = [
   './',
@@ -46,6 +46,7 @@ const CORE = [
   './js/ui/auth.js',
   './js/ui/cloud-reports.js',
   './js/reports-core.js',
+  './js/install.js',
   './js/ui/onboarding.js',
   './js/views/home.js',
   './js/views/daily.js',

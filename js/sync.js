@@ -301,6 +301,49 @@ export async function sendSignInCode(email) {
   await CloudAPI.sendCode(email.trim().toLowerCase());
 }
 
+const normEmail = (e) => (e || '').trim().toLowerCase();
+const looksLikeEmail = (v) => /@/.test(v || '');
+
+async function signedIn(getUser) {
+  setStatus('connecting');
+  try {
+    const user = await getUser();
+    await connect(user);
+    return user;
+  } catch (err) {
+    setStatus('signed-out', friendly(err));
+    throw err;
+  }
+}
+
+/* New account with email + password (+ optional username). Returns { exists, needsCode }. */
+export async function createAccount(email, password, username) {
+  const r = await CloudAPI.signUp(normEmail(email), password, (username || '').trim().toLowerCase() || undefined);
+  if (r.exists) return { exists: true, needsCode: false };
+  if (r.session && r.user) { await signedIn(async () => r.user); return { exists: false, needsCode: false }; }
+  return { exists: false, needsCode: true };
+}
+
+/* Sign in with an email or a username, and a password */
+export async function signInWithPassword(identifier, password) {
+  const id = (identifier || '').trim();
+  let email = normEmail(id);
+  if (!looksLikeEmail(id)) {
+    email = await CloudAPI.emailForUsername(id.toLowerCase(), password);
+    if (!email) throw Object.assign(new Error('Invalid login credentials'), { code: 'invalid_credentials' });
+  }
+  return signedIn(() => CloudAPI.signInPassword(email, password));
+}
+
+export const confirmSignupCode = (email, code) => signedIn(() => CloudAPI.verifyTyped(normEmail(email), code.replace(/\s+/g, ''), 'signup'));
+export const resendSignupCode = (email) => CloudAPI.resendSignup(normEmail(email));
+export const sendResetCode = (email) => CloudAPI.sendReset(normEmail(email));
+export const verifyResetCode = (email, code) => signedIn(() => CloudAPI.verifyTyped(normEmail(email), code.replace(/\s+/g, ''), 'recovery'));
+export const setNewPassword = (password) => CloudAPI.setPassword(password);
+export const usernameAvailable = (u) => CloudAPI.usernameAvailable((u || '').trim().toLowerCase());
+export const getMyUsername = () => CloudAPI.myUsername();
+export const setMyUsername = (u) => CloudAPI.claimUsername((u || '').trim().toLowerCase());
+
 export async function verifySignInCode(email, code) {
   setStatus('connecting');
   try {
