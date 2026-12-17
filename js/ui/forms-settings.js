@@ -16,10 +16,12 @@ import { closeModal, confirmDialog, openModal } from "./modal.js";
 import { applyLook } from "./forms-shared.js";
 import { cloudTabBody, wireCloudTab } from "./forms-cloud.js";
 import { Cloud, onCloudChange } from "../sync.js";
+import { canOfferInstall, hasPrompt, promptInstall } from "../install.js";
+import { openInstall } from "./auth.js";
 
 /* ---------- Settings modal (with confirmation dialogs for destructive actions) ---------- */
 let setTab = 'look';
-let runtimeHooks = { onRunSetup: () => {}, onLockNow: () => {}, getInstEvt: () => null, clearInstEvt: () => {}, isHosted: () => false, isInstalled: () => false };
+let runtimeHooks = { onRunSetup: () => {}, onLockNow: () => {} };
 
 export function registerSettingsHooks(hooks) {
   runtimeHooks = { ...runtimeHooks, ...hooks };
@@ -120,15 +122,14 @@ export function settingsModal(initialTab) {
         <h3 class="seth">${L('Your goals', 'Tus metas')}</h3>
         <div class="tchips">${Object.entries(GOALS).map(([k, g]) => `<button type="button" class="tchip" data-goal="${k}" aria-pressed="${st.goals.includes(k)}">${g[0]} ${L(g[1], g[2])}</button>`).join('')}</div>`;
     } else {
-      const instEvt = runtimeHooks.getInstEvt();
       const jsonBytes = JSON.stringify(S).length;
       const quotaPct = Math.min(100, Math.round((jsonBytes / (5 * 1024 * 1024)) * 100));
       const lastBk = st.lastBackupAt ? lDate(st.lastBackupAt) : L('Never', 'Nunca');
       const hasPin = !!st.pinLock;
       body = `<p class="syncnote"><span class="sync" data-s="${Store.storageError ? 'error' : 'local'}">📱 ${L('Saved on this device', 'Guardado en este dispositivo')}</span> ${L('Everything saves locally in this browser and works offline. Nothing is sent anywhere. To move your budget to another device, save a backup file here and open it there.', 'Todo se guarda localmente en este navegador y funciona sin conexión. No se envía a ningún sitio. Para mover tu presupuesto a otro dispositivo, guarda una copia aquí y ábrela allí.')}</p>
-        ${runtimeHooks.isHosted() && !runtimeHooks.isInstalled() ? `<div class="savebox"><h3 class="seth">📱 ${L('Install it like an app', 'Instálala como una app')}</h3>
+        ${canOfferInstall() ? `<div class="savebox"><h3 class="seth">📱 ${L('Install it like an app', 'Instálala como una app')}</h3>
         <p class="mute">${L('Get an icon on your home screen. It opens full screen, works offline and keeps your data on this device.', 'Ten un icono en tu pantalla de inicio. Se abre a pantalla completa, funciona sin conexión y guarda tus datos en este dispositivo.')}</p>
-        ${instEvt ? `<div class="actions" style="margin-top:8px"><button class="btn primary" id="sinst">📲 ${L('Install app', 'Instalar app')}</button></div>` : `<p class="insthow">${/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document ? L('In Safari, tap <b>Share</b> <span aria-hidden="true">⬆</span> and then <b>Add to Home Screen</b>.', 'En Safari, toca <b>Compartir</b> <span aria-hidden="true">⬆</span> y luego <b>Añadir a pantalla de inicio</b>.') : L('In Chrome or Edge, open the browser menu <b>⋮</b> and choose <b>Install app</b> or <b>Add to Home screen</b>.', 'En Chrome o Edge, abre el menú del navegador <b>⋮</b> y elige <b>Instalar app</b> o <b>Añadir a pantalla de inicio</b>.')}</p>`}</div>` : ''}
+        <div class="actions" style="margin-top:8px"><button class="btn primary" id="sinst">📲 ${hasPrompt() ? L('Install app', 'Instalar app') : L('Show me how', 'Muéstrame cómo')}</button></div></div>` : ''}
         <div class="savebox"><h3 class="seth">💾 ${L('Full backup, storage & receipts', 'Copia completa, almacenamiento y recibos')}</h3>
         <p class="mute">${L('One JSON file containing every month, account, setting, and receipt photo. Share it with your partner or another device to merge cleanly without overwriting.', 'Un archivo JSON con todos los meses, cuentas, ajustes y recibos. Compártelo con tu pareja u otro dispositivo para combinarlo sin sobrescribir.')}</p>
         <div class="storstat">
@@ -312,13 +313,10 @@ export function settingsModal(initialTab) {
         });
       }
       q('#sinst') && (q('#sinst').onclick = async () => {
-        const e = runtimeHooks.getInstEvt();
-        runtimeHooks.clearInstEvt();
-        try {
-          await e.prompt();
-          const c = await e.userChoice;
-          if (c && c.outcome === 'accepted') Store.toast(L('Installed. Find Budget on your home screen.', 'Instalada. Busca Budget en tu pantalla de inicio.'));
-        } catch {}
+        if (!hasPrompt()) { closeModal(); openInstall(); return; }
+        const r = await promptInstall();
+        if (r === 'accepted') Store.toast(L('Installed. Find Budget on your home screen.', 'Instalada. Busca Budget en tu pantalla de inicio.'));
+        else if (r === 'unavailable') { closeModal(); openInstall(); return; }
         draw(d);
       });
       q('#sics').onclick = () => exportBillsICS(3);

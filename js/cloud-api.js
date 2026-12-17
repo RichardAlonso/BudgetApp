@@ -28,6 +28,8 @@ export function getClient() {
   return clientPromise;
 }
 
+const redirectUrl = () => (typeof location !== 'undefined' ? location.origin + location.pathname : undefined);
+
 const must = ({ data, error }) => {
   if (error) throw Object.assign(new Error(error.message || 'Cloud request failed'), { code: error.code, status: error.status });
   return data;
@@ -37,13 +39,59 @@ export const CloudAPI = {
   /* ---------- Sign-in with a 6-digit email code (works inside installed apps, unlike links) ---------- */
   async sendCode(email) {
     const c = await getClient();
-    const redirect = typeof location !== 'undefined' ? location.origin + location.pathname : undefined;
-    must(await c.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: redirect } }));
+    must(await c.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: redirectUrl() } }));
   },
   async verifyCode(email, token) {
     const c = await getClient();
     return must(await c.auth.verifyOtp({ email, token, type: 'email' })).user;
   },
+
+  /* ---------- Email or username + password ---------- */
+  async signUp(email, password, username) {
+    const c = await getClient();
+    const data = must(await c.auth.signUp({ email, password, options: { data: username ? { username } : {}, emailRedirectTo: redirectUrl() } }));
+    // An email that already has an account comes back as a user with no identities (and no email is sent)
+    return { user: data.user, session: data.session, exists: !!data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0 };
+  },
+  async signInPassword(email, password) {
+    const c = await getClient();
+    return must(await c.auth.signInWithPassword({ email, password })).user;
+  },
+  /* null when the username doesn't exist or the password is wrong (the email is never revealed otherwise) */
+  async emailForUsername(username, password) {
+    const c = await getClient();
+    return must(await c.rpc('login_email', { p_username: username, p_password: password }));
+  },
+  async usernameAvailable(username) {
+    const c = await getClient();
+    return must(await c.rpc('username_available', { p_username: username }));
+  },
+  async myUsername() {
+    const c = await getClient();
+    return must(await c.rpc('my_username'));
+  },
+  async claimUsername(username) {
+    const c = await getClient();
+    return must(await c.rpc('claim_username', { p_username: username || '' }));
+  },
+  async resendSignup(email) {
+    const c = await getClient();
+    must(await c.auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectUrl() } }));
+  },
+  async sendReset(email) {
+    const c = await getClient();
+    must(await c.auth.resetPasswordForEmail(email, { redirectTo: redirectUrl() }));
+  },
+  /* type: 'email' (sign-in code), 'signup' (confirm a new account), 'recovery' (forgot password) */
+  async verifyTyped(email, token, type) {
+    const c = await getClient();
+    return must(await c.auth.verifyOtp({ email, token, type })).user;
+  },
+  async setPassword(password) {
+    const c = await getClient();
+    return must(await c.auth.updateUser({ password })).user;
+  },
+
   async currentUser() {
     const c = await getClient();
     const { data } = await c.auth.getSession();

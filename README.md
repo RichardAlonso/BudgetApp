@@ -27,7 +27,10 @@ node --test tests/*.test.mjs
 
 ## Install on a phone
 
-- **iPhone:** open the GitHub Pages URL in Safari, then tap **Share → Add to Home Screen**.
-- **Android:** open the URL in Chrome, then tap **⋮ → Install app** (or **Add to Home screen**).
+No app store needed. The Welcome screen has a **Get the app** button (also in **Settings → Backup & data**) that shows the steps for the device in use, or installs in one tap where the browser allows it.
+
+- **iPhone:** open the GitHub Pages URL in Safari, then tap **Share → Add to Home Screen**. The installed app starts with empty storage on iPhone, so sign in there (or open a backup file).
+- **Android:** open the URL in Chrome, then tap **Install** when offered, or **⋮ → Install app** (or **Add to Home screen**).
+- **Computer:** Chrome or Edge show an install icon in the address bar. Safari on a Mac: **File → Add to Dock**.
 
 To move data between devices, use **Settings → Backup & data → Save backup file** (includes all receipts), then **Open backup file** on the other device.

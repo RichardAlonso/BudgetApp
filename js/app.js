@@ -22,7 +22,8 @@ import {
 } from './ui/forms.js';
 import { closeModal, openModal } from './ui/modal.js';
 import { wireCloudTrends } from './ui/cloud-reports.js';
-import { openAuth, registerAuthHooks, shouldWelcome, showWelcome } from './ui/auth.js';
+import { openAuth, openInstall, registerAuthHooks, shouldWelcome, showWelcome } from './ui/auth.js';
+import { hasPrompt, IN_APP, IOS, isHosted, isInstalled, MAC_SAFARI, onInstallChange, promptInstall } from './install.js';
 import { isOnboardingOpen, onboarding } from './ui/onboarding.js';
 import { DailyUI, vDaily, wireDaily } from './views/daily.js';
 import { BillCalUI, DebtSimUI, extraVals, getDebtRows, renderDebtSimSummary, vForecast, whatIf } from './views/forecast.js';
@@ -32,26 +33,17 @@ import { moveAlloc, PlanUI, vPlan } from './views/plan.js';
 
 const $ = (s) => document.querySelector(s);
 
-let instEvt = null;
 let toastTimer = null;
 let lastKnownDate = getTodayStr();
 let swWaiting = null;
 
-const HOSTED = /^https?:$/.test(location.protocol);
-const INSTALLED = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const HOSTED = isHosted();
 
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  instEvt = e;
-});
+onInstallChange(() => renderBanners());
 
 registerSettingsHooks({
   onRunSetup: () => onboarding(),
   onLockNow: () => showLockScreen(),
-  getInstEvt: () => instEvt,
-  clearInstEvt: () => { instEvt = null; },
-  isHosted: () => HOSTED,
-  isInstalled: INSTALLED,
 });
 
 /* Hub SVG icons */
@@ -177,11 +169,7 @@ function needsBackupReminder() {
 }
 
 /* Browsers that are known to forget saved data, which makes people redo setup every visit */
-const UA = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
-const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|Line\/|musical_ly|BytedanceWebview|TikTok|Snapchat|LinkedInApp/i.test(UA);
-const IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && typeof document !== 'undefined' && 'ontouchend' in document);
-const MAC_SAFARI = !IOS && /Macintosh/.test(UA) && /Safari\//.test(UA) && !/Chrome|Chromium|Edg|OPR|Firefox/.test(UA);
-const STANDALONE = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true);
+const STANDALONE = isInstalled();
 let inAppDismissed = false;
 
 function storageRiskBanner() {
@@ -190,7 +178,10 @@ function storageRiskBanner() {
     return `<div class="banner danger" role="alert"><div class="wrap"><p><b>⚠ ${L('This app’s built-in browser may forget your budget and settings.', 'El navegador integrado de esta app puede olvidar tu presupuesto y ajustes.')}</b> ${L('Open this page in Safari or Chrome (menu ⋯ → Open in browser) so everything stays saved.', 'Abre esta página en Safari o Chrome (menú ⋯ → Abrir en el navegador) para que todo se guarde.')}</p><button class="btn small" data-act="inapp-dismiss">${L('Got it', 'Entendido')}</button></div></div>`;
   }
   if (IOS && !STANDALONE && st.onboarded && !st.installHintDismissed && location.protocol === 'https:') {
-    return `<div class="banner info" role="status"><div class="wrap"><p><b>📲 ${L('Keep your budget safe on iPhone:', 'Protege tu presupuesto en iPhone:')}</b> ${L('Safari can erase website data after 7 days without a visit. Tap Share ⬆ → Add to Home Screen to keep it saved.', 'Safari puede borrar los datos de un sitio tras 7 días sin visitarlo. Toca Compartir ⬆ → Añadir a pantalla de inicio para conservarlos.')}</p><button class="btn small" data-act="install-hint-dismiss">${L('Got it', 'Entendido')}</button></div></div>`;
+    return `<div class="banner info" role="status"><div class="wrap"><p><b>📲 ${L('Keep your budget safe on iPhone:', 'Protege tu presupuesto en iPhone:')}</b> ${L('Safari can erase website data after 7 days without a visit. Tap Share ⬆ → Add to Home Screen to keep it saved.', 'Safari puede borrar los datos de un sitio tras 7 días sin visitarlo. Toca Compartir ⬆ → Añadir a pantalla de inicio para conservarlos.')}</p><button class="btn small" data-act="install-hint-dismiss">${L('Not now', 'Ahora no')}</button><button class="btn small primary" data-act="install-how">${L('Show me how', 'Muéstrame cómo')}</button></div></div>`;
+  }
+  if (hasPrompt() && !STANDALONE && st.onboarded && !st.installHintDismissed) {
+    return `<div class="banner info" role="status"><div class="wrap"><p><b>📲 ${L('Install Budget as an app.', 'Instala Budget como una app.')}</b> ${L('Its own icon, full screen, and it works offline.', 'Con su propio icono, a pantalla completa y sin conexión.')}</p><button class="btn small" data-act="install-hint-dismiss">${L('Not now', 'Ahora no')}</button><button class="btn small primary" data-act="install-now">${L('Install', 'Instalar')}</button></div></div>`;
   }
   if (MAC_SAFARI && !STANDALONE && st.onboarded && !st.installHintDismissed && location.protocol === 'https:') {
     return `<div class="banner info" role="status"><div class="wrap"><p><b>💻 ${L('Using Safari on a Mac?', '¿Usas Safari en un Mac?')}</b> ${L('Safari can erase website data after 7 days without a visit, and Private windows forget everything when closed. Use a normal window and save a backup file now and then.', 'Safari puede borrar los datos de un sitio tras 7 días sin visitarlo, y las ventanas privadas lo olvidan todo al cerrarse. Usa una ventana normal y guarda una copia de vez en cuando.')}</p><button class="btn small" data-act="install-hint-dismiss">${L('Got it', 'Entendido')}</button><button class="btn small primary" data-act="save-backup">💾 ${L('Save backup', 'Guardar copia')}</button></div></div>`;
@@ -629,6 +620,16 @@ document.addEventListener('click', (ev) => {
     case 'inapp-dismiss':
       inAppDismissed = true;
       renderBanners();
+      break;
+    case 'install-how':
+      openInstall();
+      break;
+    case 'install-now':
+      promptInstall().then((r) => {
+        if (r === 'accepted') showToast(L('Installed. Find Budget on your home screen.', 'Instalada. Busca Budget en tu pantalla de inicio.'));
+        else if (r === 'unavailable') openInstall();
+        renderBanners();
+      });
       break;
     case 'install-hint-dismiss':
       Store.S.settings.installHintDismissed = true;
