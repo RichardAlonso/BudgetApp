@@ -1,7 +1,8 @@
 /* Offline support for Monthly Budget Planner v3.0 (zero-build ES modules + Web Share Target).
    HTML & JS/CSS use network-first so GitHub Pages updates appear quickly, falling back to cache offline.
-   Icons and Google Fonts use cache-first with background revalidation. Bump V whenever CORE changes. */
-const V = 'budget-v3.6';
+   Icons and Google Fonts use cache-first with background revalidation. Bump V whenever CORE changes.
+   Requests to Supabase (another origin) are never cached; js/vendor/supabase.js is cached on first use. */
+const V = 'budget-v4.0';
 const SHARE_CACHE = 'budget-share-inbox';
 const CORE = [
   './',
@@ -29,6 +30,9 @@ const CORE = [
   './js/receipts.js',
   './js/backup.js',
   './js/seed.js',
+  './js/sync-core.js',
+  './js/sync.js',
+  './js/cloud-api.js',
   './js/ui/modal.js',
   './js/ui/charts.js',
   './js/ui/forms.js',
@@ -37,6 +41,7 @@ const CORE = [
   './js/ui/forms-daily.js',
   './js/ui/forms-accounts.js',
   './js/ui/forms-settings.js',
+  './js/ui/forms-cloud.js',
   './js/ui/onboarding.js',
   './js/views/home.js',
   './js/views/daily.js',

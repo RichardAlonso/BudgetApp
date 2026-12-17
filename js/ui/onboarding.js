@@ -1,13 +1,13 @@
 /* 5-step onboarding wizard with live theme preview, 5 languages, and 12 currencies.
    Every choice is saved the moment it is made, and the current step is saved too, so a setup that is
    interrupted (app switched, phone locked, tab closed) resumes where it stopped instead of starting over. */
-import { CURRENCIES, EXTRA_CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES } from '../constants.js';
+import { CLOUD_ENABLED, CURRENCIES, EXTRA_CURRENCIES, FONTS, GOALS, LANGUAGES, PALETTES } from '../constants.js';
 import { currencyLocale, esc, fm, getLang, kLabel, L, nf, r2, setLocale, uid, wdShort } from '../i18n.js';
 import { dcName, dcOf, ensureMonth, getMonth, hasAny } from '../math.js';
 import { newDailyLine, seed } from '../seed.js';
 import { Store } from '../storage.js';
 import { openBackup } from '../backup.js';
-import { applyLook, lookPickers } from './forms.js';
+import { applyLook, lookPickers, settingsModal } from './forms.js';
 
 let ob = null;
 
@@ -46,7 +46,7 @@ function drawOb() {
       <div class="ob-fields ob-name"><label>${L('What should we call you?', '¿Cómo quieres que te llamemos?')} <span class="hint">${L('optional · only saved on this device', 'opcional · solo se guarda en este dispositivo')}</span><input id="obname" maxlength="40" autocomplete="given-name" enterkeyhint="next" value="${esc(st.name)}" placeholder="${L('Your first name', 'Tu nombre')}"></label></div>
       <h2 class="ob-q">${L('Which language do you prefer?', '¿Qué idioma prefieres?')}</h2>
       <div class="ob-opts grid3">${Object.entries(LANGUAGES).map(([k, info]) => `<button class="ob-opt" data-ob="lang" data-v="${k}" aria-pressed="${st.lang === k}"><span class="mono">${info.code}</span><b>${esc(info.name)}</b><span class="mute">${esc(info.desc)}</span></button>`).join('')}</div>
-      ${has ? '' : `<p class="ob-restore mute">${L('Already use Budget Planner on another device or in another browser?', '¿Ya usas el planificador en otro dispositivo o navegador?')} <button type="button" class="link" id="obrestore">${L('Open a backup file', 'Abrir una copia de seguridad')}</button></p>`}`;
+      ${has ? '' : `<p class="ob-restore mute">${L('Already use Budget Planner on another device or in another browser?', '¿Ya usas el planificador en otro dispositivo o navegador?')} ${CLOUD_ENABLED ? `<button type="button" class="link" id="obsignin">${L('Sign in to sync', 'Inicia sesión para sincronizar')}</button> · ` : ''}<button type="button" class="link" id="obrestore">${L('Open a backup file', 'Abrir una copia de seguridad')}</button></p>`}`;
   } else if (o.step === 1) {
     const fx = (c) => nf(currencyLocale(lang, c), c, {}).format(1234.5);
     const isExtra = EXTRA_CURRENCIES.some((c) => c.code === st.currency);
@@ -133,6 +133,8 @@ function drawOb() {
   }
   const restoreEl = w.querySelector('#obrestore');
   if (restoreEl) restoreEl.onclick = () => { closeOb(); openBackup('replace'); };
+  const signinEl = w.querySelector('#obsignin');
+  if (signinEl) signinEl.onclick = () => { closeOb(); settingsModal('cloud'); };
   w.querySelector('#obskip').onclick = () => finishOb(true);
   if (w.querySelector('#obback')) w.querySelector('#obback').onclick = () => goStep(o.step - 1);
   w.querySelector('#obnext').onclick = () => {

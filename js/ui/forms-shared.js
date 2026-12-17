@@ -8,6 +8,7 @@ import {
 } from "../math.js";
 import { findDaily } from "../receipts.js";
 import { Store } from "../storage.js";
+import { authorTag, isShared } from "../sync.js";
 import { closeModal, openModal } from "./modal.js";
 
 const DRAFT_DAILY_KEY = 'mbp_draft_daily_v3';
@@ -162,6 +163,7 @@ export function addDaily(date, amt, cat, note, rc, refund = false) {
   const x = { id: uid(), date, amt: r2(amt), cat, note: note || '' };
   if (refund) x.refund = true;
   if (rc && rc.length) x.rc = [...rc];
+  if (isShared()) x.by = authorTag(); // who added it, shown to a partner sharing the budget
   Store.checkpoint();
   ensureMonth(S, k).daily.push(x);
   S.settings.lastCat = cat;

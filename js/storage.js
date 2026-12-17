@@ -250,8 +250,14 @@ export const Store = {
     for (const fn of listeners) fn(reason);
   },
 
+  savedHooks: [],
+  onSaved(fn) {
+    this.savedHooks.push(fn);
+  },
+
   save() {
     const res = adapter.save(this.S);
+    for (const fn of this.savedHooks) { try { fn(res); } catch {} }
     if (!res.ok) {
       this.storageError = res.quota ? 'quota' : 'nosave';
     } else if (this.storageError) {

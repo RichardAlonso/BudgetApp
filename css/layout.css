@@ -57,7 +57,11 @@
   white-space: nowrap;
   cursor: help;
 }
+.sync[role="button"] { cursor: pointer; }
+.sync[data-s="syncing"],
+.sync[data-s="connecting"] { opacity: .85; }
 .sync[data-s="error"],
+.sync[data-s="offline"],
 .sync[data-s="nosave"] {
   background: var(--warnsoft);
   color: var(--warn);
