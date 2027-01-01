@@ -17,3 +17,27 @@ jobs:
         run: node --test tests/*.test.mjs
       - name: Syntax check all ES modules
         run: find js sw.js -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Verify service worker precache manifest
+        run: |
+          node --input-type=module -e "
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const sw = fs.readFileSync('sw.js', 'utf8');
+          const m = sw.match(/const\s+CORE\s*=\s*\[([\s\S]*?)\];/);
+          if (!m) throw new Error('CORE array not found in sw.js');
+          const core = new Set([...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
+          const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+            const p = path.posix.join(d, e.name);
+            if (e.isDirectory()) return p === 'js/vendor' ? [] : walk(p);
+            return /\.(js|css)$/.test(e.name) ? ['./' + p] : [];
+          });
+          const disk = [...walk('css'), ...walk('js')];
+          const missing = disk.filter((f) => !core.has(f));
+          const stale = [...core].filter((f) => /^\.\/(js|css)\//.test(f) && !fs.existsSync(f.slice(2)));
+          if (missing.length || stale.length) {
+            console.error({ missing, stale });
+            process.exit(1);
+          }
+          console.log('SW CORE verified:', disk.length, 'JS/CSS assets precached.');
+          "
+

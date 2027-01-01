@@ -105,6 +105,69 @@ export function mergeMonth(localM, incM, stats = { dailyAdded: 0, expensesAdded:
   return out;
 }
 
+/* Losslessly merges shared budget settings (categories, daily categories, favorites, accounts, merchant rules, FX rates, Net Worth history) */
+export function mergeSharedSettings(localSt = {}, remoteSt = {}, stats = null) {
+  localSt.categories = Array.isArray(localSt.categories) ? localSt.categories : [];
+  for (const c of remoteSt.categories || []) {
+    if (c && !localSt.categories.includes(c)) localSt.categories.push(c);
+  }
+  localSt.catColors = { ...(remoteSt.catColors || {}), ...(localSt.catColors || {}) };
+  localSt.catBuckets = { ...(remoteSt.catBuckets || {}), ...(localSt.catBuckets || {}) };
+
+  localSt.dcats = Array.isArray(localSt.dcats) ? localSt.dcats : [];
+  for (const dc of remoteSt.dcats || []) {
+    if (dc && dc.id && !localSt.dcats.some((x) => x.id === dc.id)) {
+      localSt.dcats.push(clone(dc));
+    }
+  }
+
+  localSt.favs = Array.isArray(localSt.favs) ? localSt.favs : [];
+  for (const f of remoteSt.favs || []) {
+    if (!f) continue;
+    const exists = localSt.favs.some(
+      (v) => v.cat === f.cat && Math.abs((+v.amt || 0) - (+f.amt || 0)) < 0.005 && (v.note || '') === (f.note || '')
+    );
+    if (!exists && localSt.favs.length < 12) localSt.favs.push(clone(f));
+  }
+
+  localSt.accounts = Array.isArray(localSt.accounts) ? localSt.accounts : [];
+  const accMap = new Map(localSt.accounts.map((a) => [a.id, a]));
+  for (const a of remoteSt.accounts || []) {
+    if (!a || !a.id) continue;
+    const cur = accMap.get(a.id);
+    if (!cur) {
+      const copy = clone(a);
+      localSt.accounts.push(copy);
+      accMap.set(copy.id, copy);
+      if (stats) stats.accountsMerged++;
+    } else if ((+a.updatedAt || 0) > (+cur.updatedAt || 0)) {
+      Object.assign(cur, clone(a));
+      if (stats) stats.accountsMerged++;
+    }
+  }
+
+  localSt.merchantRules = Array.isArray(localSt.merchantRules) ? localSt.merchantRules : [];
+  const seenMatches = new Set(localSt.merchantRules.map((r) => String(r?.match || '').trim().toLowerCase()));
+  for (const r of remoteSt.merchantRules || []) {
+    const key = String(r?.match || '').trim().toLowerCase();
+    if (key && r.cat && !seenMatches.has(key)) {
+      localSt.merchantRules.push(clone(r));
+      seenMatches.add(key);
+    }
+  }
+
+  localSt.fxRates = { ...(remoteSt.fxRates || {}), ...(localSt.fxRates || {}) };
+
+  localSt.netWorthHistory = localSt.netWorthHistory && typeof localSt.netWorthHistory === 'object' ? localSt.netWorthHistory : {};
+  for (const [k, snap] of Object.entries(remoteSt.netWorthHistory || {})) {
+    const cur = localSt.netWorthHistory[k];
+    if (!cur || (+snap.at || 0) > (+cur.at || 0)) {
+      localSt.netWorthHistory[k] = clone(snap);
+    }
+  }
+  return localSt;
+}
+
 /* Merges an incoming backup state into the local state non-destructively.
    Keeps local display preferences (lang, currency, theme, palette) while combining financial records. */
 export function mergeStates(localState, incomingState) {
@@ -137,72 +200,8 @@ export function mergeStates(localState, incomingState) {
     }
   }
 
-  // Merge categories, buckets, colors
-  const incSt = inc.settings || {};
-  merged.settings.categories = merged.settings.categories || [];
-  for (const c of incSt.categories || []) {
-    if (c && !merged.settings.categories.includes(c)) merged.settings.categories.push(c);
-  }
-  merged.settings.catColors = { ...(incSt.catColors || {}), ...(merged.settings.catColors || {}) };
-  merged.settings.catBuckets = { ...(incSt.catBuckets || {}), ...(merged.settings.catBuckets || {}) };
-
-  // Merge daily categories
-  merged.settings.dcats = merged.settings.dcats || [];
-  for (const dc of incSt.dcats || []) {
-    if (dc && dc.id && !merged.settings.dcats.some((x) => x.id === dc.id)) {
-      merged.settings.dcats.push(clone(dc));
-    }
-  }
-
-  // Merge favorites (dedupe by cat + amt + note)
-  merged.settings.favs = merged.settings.favs || [];
-  for (const f of incSt.favs || []) {
-    if (!f) continue;
-    const exists = merged.settings.favs.some(
-      (v) => v.cat === f.cat && Math.abs((+v.amt || 0) - (+f.amt || 0)) < 0.005 && (v.note || '') === (f.note || '')
-    );
-    if (!exists && merged.settings.favs.length < 12) merged.settings.favs.push(clone(f));
-  }
-
-  // Merge accounts by id (newest updatedAt wins)
-  merged.settings.accounts = merged.settings.accounts || [];
-  const accMap = new Map(merged.settings.accounts.map((a) => [a.id, a]));
-  for (const a of incSt.accounts || []) {
-    if (!a || !a.id) continue;
-    const cur = accMap.get(a.id);
-    if (!cur) {
-      const copy = clone(a);
-      merged.settings.accounts.push(copy);
-      accMap.set(copy.id, copy);
-      stats.accountsMerged++;
-    } else if ((+a.updatedAt || 0) > (+cur.updatedAt || 0)) {
-      Object.assign(cur, clone(a));
-      stats.accountsMerged++;
-    }
-  }
-
-  // Merge merchant auto-category rules (dedupe by lowercased match)
-  merged.settings.merchantRules = Array.isArray(merged.settings.merchantRules) ? merged.settings.merchantRules : [];
-  const seenMatches = new Set(merged.settings.merchantRules.map((r) => String(r?.match || '').trim().toLowerCase()));
-  for (const r of incSt.merchantRules || []) {
-    const key = String(r?.match || '').trim().toLowerCase();
-    if (key && r.cat && !seenMatches.has(key)) {
-      merged.settings.merchantRules.push(clone(r));
-      seenMatches.add(key);
-    }
-  }
-
-  // Merge remembered FX rates (keep local overrides, fill missing currencies from incoming)
-  merged.settings.fxRates = { ...(incSt.fxRates || {}), ...(merged.settings.fxRates || {}) };
-
-  // Merge netWorthHistory
-  merged.settings.netWorthHistory = merged.settings.netWorthHistory || {};
-  for (const [k, snap] of Object.entries(incSt.netWorthHistory || {})) {
-    const cur = merged.settings.netWorthHistory[k];
-    if (!cur || (+snap.at || 0) > (+cur.at || 0)) {
-      merged.settings.netWorthHistory[k] = clone(snap);
-    }
-  }
+  // Merge shared settings non-destructively (categories, daily categories, favorites, accounts, rules, FX, net worth history)
+  mergeSharedSettings(merged.settings, inc.settings || {}, stats);
 
   // Never overwrite this device's local PIN lock from an incoming backup
   merged.settings.pinLock = localState?.settings?.pinLock ? clone(localState.settings.pinLock) : null;

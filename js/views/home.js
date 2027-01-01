@@ -399,7 +399,7 @@ export function vHome() {
     ${safeToSpendCard()}
     ${savingsGoalsCard()}
     <section class="hero rise">
-      <div><p class="kicker">${L_ < -0.005 ? L('Over plan', 'Por encima del plan') : L('Left to assign', 'Por asignar')} · ${kLabel(cur)}</p><div class="big${L_ < -0.005 ? ' neg' : ''}">${fm(Math.abs(L_))}</div><p class="say">${Math.abs(L_) < 0.005 ? say : `<b class="mv">${fm(Math.abs(L_))}</b> ${say}`}</p></div>
+      <div><p class="kicker">${L_ < -0.005 ? L('Over plan', 'Por encima del plan') : L('Left to assign', 'Por asignar')} · ${kLabel(cur)}</p><div class="big${L_ < -0.005 ? ' neg' : ''}">${fm(Math.abs(L_))}</div><p class="say">${Math.abs(L_) < 0.005 ? say : `<b class="mv">${fm(Math.abs(L_))}</b> ${say}`}</p>${L_ > 0.005 ? `<button type="button" class="btn small primary" data-act="assign-leftover" style="margin-top:10px">🎯 ${L('Give {amt} a job', 'Asignar {amt}', { amt: fm(L_) })} →</button>` : ''}</div>
       <div class="figs">
         <div class="fig"><b>${fm(T.income)}</b><span>${L('Income', 'Ingresos')} · ${npc} ${plural(npc, 'paycheck', 'paychecks', 'cobro', 'cobros')}</span></div>
         <div class="fig"><b>${fm(T.plan)}</b><span>${L('Planned', 'Previsto')} · ${m.expenses.length} ${pluralWord(m.expenses.length, 'item')}</span></div>

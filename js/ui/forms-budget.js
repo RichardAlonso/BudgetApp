@@ -545,4 +545,64 @@ export function autoFillAvgModal() {
   );
 }
 
+/* ---------- 1-Click Zero-Based "Give Leftover a Job" modal ---------- */
+export function assignLeftoverModal() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const T = totals(S, cur, Store.memo);
+  const left = r2(T.left);
+  if (!(left > 0.005)) {
+    Store.toast(L('Every unit of income already has a job this month.', 'Todo tu ingreso ya tiene destino este mes.'));
+    return;
+  }
+  const targets = T.m.expenses.filter((e) => (e.cat === 'Savings' || e.cat === 'Debt') && (e.freq === 'monthly' || e.freq === 'one_time'));
+  openModal(
+    `<h2 id="dlgTitle">🎯 ${L('Give {amt} a job', 'Asignar {amt}', { amt: fm(left) })}</h2>
+     <p class="mute" style="margin:0 0 12px;font-size:14px">${L('Put your unbudgeted money in {m} straight toward savings or extra debt payoff so your budget balances to zero.', 'Destina tu dinero sin asignar de {m} directo al ahorro o al pago extra de deudas para que tu presupuesto quede en cero.', { m: kLabel(cur) })}</p>
+     <div class="choices">
+       ${targets.map((e, i) => `<label><input type="radio" name="loTarget" value="${esc(e.sid)}"${i === 0 ? ' checked' : ''}><span><b>${esc(e.name)}</b> <span class="badge">${esc(tc(e.cat))}</span><br><span class="mute">${fm(e.amount)} → <b class="ok">${fm(r2((+e.amount || 0) + left))}</b></span></span></label>`).join('')}
+       <label><input type="radio" name="loTarget" value="__new_sav"${targets.length ? '' : ' checked'}><span><b>🐖 ${L('New one-time savings transfer', 'Nueva transferencia de ahorro')}</b><br><span class="mute">${L('Adds a {amt} Savings line in {m}.', 'Añade una partida de Ahorro de {amt} en {m}.', { amt: fm(left), m: kLabel(cur) })}</span></span></label>
+     </div>
+     <div class="actions" style="margin-top:14px"><button type="button" class="btn ghost" data-close>${L('Cancel', 'Cancelar')}</button><span class="sp"></span><button type="button" class="btn primary" id="loGo">${L('Assign {amt}', 'Asignar {amt}', { amt: fm(left) })}</button></div>`,
+    (d) => {
+      d.querySelector('#loGo').onclick = () => {
+        const pick = d.querySelector('input[name=loTarget]:checked')?.value;
+        if (!pick) return;
+        Store.checkpoint();
+        const mm = ensureMonth(Store.S, cur);
+        let label = '';
+        if (pick === '__new_sav') {
+          label = L('Extra savings', 'Ahorro extra');
+          mm.expenses.push({
+            sid: uid(),
+            name: label,
+            cat: 'Savings',
+            amount: left,
+            freq: 'one_time',
+            date: '',
+            day1: null,
+            day2: null,
+            term: null,
+            recurring: false,
+            actual: null,
+            paid: false,
+            notes: '',
+            tags: [],
+            log: [],
+          });
+        } else {
+          const ex = mm.expenses.find((x) => x.sid === pick);
+          if (!ex) return;
+          ex.amount = r2((+ex.amount || 0) + left);
+          label = ex.name;
+        }
+        Store.commit();
+        closeModal();
+        Store.toast(L('Assigned {amt} to {name}.', 'Se asignaron {amt} a {name}.', { amt: fm(left), name: label }), true);
+      };
+    }
+  );
+}
+
+
 

@@ -372,7 +372,7 @@ export function rcViewer(o, i = 0, downloadFn) {
       const box = d.querySelector('#rcbig');
       if (!box || !box.isConnected) return;
       if (!r) {
-        box.innerHTML = `<p class="mute">${L('This receipt isn’t saved on this device.', 'Este recibo no está guardado en este dispositivo.')}</p>`;
+        box.innerHTML = `<div class="rcpdfbig"><span aria-hidden="true">📱</span><b>${L('Stored on the original device', 'Guardado en el dispositivo original')}</b><span class="mute">${L('Receipt photos stay local to the device that added them. Save a full backup file there to move receipts across devices.', 'Las fotos de recibos se quedan en el dispositivo que las añadió. Guarda una copia completa allí para mover los recibos entre dispositivos.')}</span></div>`;
         return;
       }
       if (r.type === 'application/pdf') {

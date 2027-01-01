@@ -287,7 +287,7 @@ export function drawSankey(root) {
       const lead = Math.abs(ly - n.mid) > 4
         ? `<line x1="${xL - 1}" y1="${n.mid}" x2="${xL - 8}" y2="${ly}" stroke="${esc(n.color)}" stroke-opacity="0.45" stroke-width="1"/>`
         : '';
-      return `<g class="sk-node" data-sk="s:${esc(n.id)}">
+      return `<g class="sk-node" data-sk="s:${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.label)}: ${esc(fm(n.value))} (${pctOf(n.value)}%)">
         <rect x="${xL}" y="${n.y}" width="${nodeW}" height="${n.h}" rx="3" fill="${esc(n.color)}"/>
         ${lead}
         <text x="${xL - 10}" y="${ly - 1}" text-anchor="end" font-size="${fs}" font-weight="600" fill="var(--ink)">${esc(trim(n.label, maxCh))}</text>
@@ -301,7 +301,7 @@ export function drawSankey(root) {
       const lead = Math.abs(ly - n.mid) > 4
         ? `<line x1="${xR + nodeW + 1}" y1="${n.mid}" x2="${xR + nodeW + 8}" y2="${ly}" stroke="${esc(n.color)}" stroke-opacity="0.45" stroke-width="1"/>`
         : '';
-      return `<g class="sk-node" data-sk="t:${esc(n.id)}">
+      return `<g class="sk-node" data-sk="t:${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(lbl)}: ${esc(fm(n.value))} (${pctOf(n.value)}%)">
         <rect x="${xR}" y="${n.y}" width="${nodeW}" height="${n.h}" rx="3" fill="${esc(n.color)}"/>
         ${lead}
         <text x="${xR + nodeW + 10}" y="${ly - 1}" text-anchor="start" font-size="${fs}" font-weight="600" fill="var(--ink)">${esc(trim(lbl, maxCh))}</text>
@@ -318,17 +318,37 @@ export function drawSankey(root) {
       ...tgtNodes.map((n) => [`t:${n.id}`, n]),
     ]);
 
+    const paintActive = () => {
+      svg.querySelectorAll('.sk-flow').forEach((p) => {
+        const id = p.dataset.sk;
+        const isSrc = id.startsWith('s:');
+        const op = !activeId ? (isSrc ? '0.32' : '0.36') : activeId === id ? (isSrc ? '0.68' : '0.72') : '0.12';
+        p.setAttribute('fill-opacity', op);
+      });
+    };
+
     svg.querySelectorAll('[data-sk]').forEach((el) => {
       el.onpointerenter = (e) => {
         if (e.pointerType !== 'mouse') return;
         activeId = el.dataset.sk;
-        renderSvg();
+        paintActive();
         setReadout(lookup.get(activeId));
       };
       el.onclick = () => {
         activeId = activeId === el.dataset.sk ? null : el.dataset.sk;
-        renderSvg();
+        paintActive();
         setReadout(activeId ? lookup.get(activeId) : null);
+      };
+      el.onfocus = () => {
+        activeId = el.dataset.sk;
+        paintActive();
+        setReadout(lookup.get(activeId));
+      };
+      el.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          el.onclick();
+        }
       };
     });
   };
@@ -442,8 +462,8 @@ export function drawNetWorth(root) {
       const cx = xAt(i).toFixed(1);
       const cy = yAt(p.net).toFixed(1);
       const act = i === activeIdx;
-      return `<g class="nw-pt" data-nw="${i}">
-        <circle cx="${cx}" cy="${cy}" r="${act ? 5.5 : 3.5}" fill="${p.net < 0 ? 'var(--bad)' : 'var(--acc)'}" stroke="var(--panel)" stroke-width="2"/>
+      return `<g class="nw-pt" data-nw="${i}" tabindex="0" role="button" aria-label="${esc(kShort(p.k))}: ${esc(fm(p.net))}">
+        <circle class="nw-dot" cx="${cx}" cy="${cy}" r="${act ? 5.5 : 3.5}" fill="${p.net < 0 ? 'var(--bad)' : 'var(--acc)'}" stroke="var(--panel)" stroke-width="2"/>
         <circle cx="${cx}" cy="${cy}" r="14" fill="transparent"/>
       </g>`;
     }).join('');
@@ -455,18 +475,27 @@ export function drawNetWorth(root) {
       ${hist.length > 1 ? `<polyline fill="none" stroke="var(--acc)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${poly((p) => p.net)}"/>` : ''}
       ${dots}${xLabels}`;
 
-    svg.querySelectorAll('[data-nw]').forEach((el) => {
+    const pts = [...svg.querySelectorAll('[data-nw]')];
+    const paintDot = (idx) => {
+      activeIdx = idx;
+      pts.forEach((g) => {
+        g.querySelector('.nw-dot')?.setAttribute('r', +g.dataset.nw === activeIdx ? '5.5' : '3.5');
+      });
+      setReadout(idx);
+    };
+
+    pts.forEach((el) => {
       const idx = +el.dataset.nw;
       el.onpointerenter = (e) => {
         if (e.pointerType !== 'mouse') return;
-        activeIdx = idx;
-        renderSvg();
-        setReadout(idx);
+        paintDot(idx);
       };
-      el.onclick = () => {
-        activeIdx = idx;
-        renderSvg();
-        setReadout(idx);
+      el.onclick = () => paintDot(idx);
+      el.onfocus = () => paintDot(idx);
+      el.onkeydown = (e) => {
+        if (e.key === 'ArrowLeft' && idx > 0) { e.preventDefault(); pts[idx - 1]?.focus(); }
+        else if (e.key === 'ArrowRight' && idx < pts.length - 1) { e.preventDefault(); pts[idx + 1]?.focus(); }
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); paintDot(idx); }
       };
     });
   };

@@ -10,7 +10,7 @@ import {
 import { decryptBackup, encryptBackup, hashPin, isEncryptedBackup, verifyPin } from '../js/crypto.js';
 import { detectDelimiter, fromCSV, guessDailyCategory, isPlannerCSV, normDate, parseBankCSV, toCSV } from '../js/csv.js';
 import { isOFX, isQIF, parseOFX, parseQIF } from '../js/ofx.js';
-import { sanitizeBackupState } from '../js/backup.js';
+import { annualSummaryBody, sanitizeBackupState } from '../js/backup.js';
 import { buildBillsICS } from '../js/ics.js';
 import { buildFeedbackPayload, flushFeedbackQueue, submitFeedback } from '../js/feedback.js';
 import { mergeStates } from '../js/merge.js';
@@ -846,6 +846,46 @@ test('hardening: CSV round-trips per-line envelope rollover, daily fitid, mercha
   assert.equal(parsed.fxRates.EUR, 1.08);
   assert.equal(parsed.fxRates.MXN, 0.058);
 });
+
+test('v4.2 annualSummaryBody(): aggregates multi-month income, spending, savings rate, tagged items, daily totals, and receipts', () => {
+  setLocale('en', 'USD');
+  const S = normalizeState(baseState());
+  S.months['2026-01'] = {
+    ...blankMonth(),
+    incomes: [{ sid: 'i1', name: 'Salary', amount: 4000, freq: 'monthly', day1: 1, recurring: true }],
+    expenses: [
+      { sid: 'e1', name: 'Rent', cat: 'Fixed', amount: 1500, freq: 'monthly', day1: 1, actual: 1500, paid: true, tags: ['Tax-Deductible'], rc: ['r1'], log: [] },
+      { sid: 'e2', name: 'Emergency Fund', cat: 'Savings', amount: 800, freq: 'monthly', day1: 5, actual: 800, paid: true, log: [] },
+    ],
+    daily: [{ id: 'd1', date: '2026-01-10', amt: 100, cat: 'groceries', note: 'Market', rc: ['r2'] }],
+  };
+  S.months['2026-02'] = {
+    ...blankMonth(),
+    incomes: [{ sid: 'i1', name: 'Salary', amount: 4000, freq: 'monthly', day1: 1, recurring: true }],
+    expenses: [
+      { sid: 'e1', name: 'Rent', cat: 'Fixed', amount: 1500, freq: 'monthly', day1: 1, actual: 1500, paid: true, tags: ['Tax-Deductible'], log: [] },
+      { sid: 'e2', name: 'Emergency Fund', cat: 'Savings', amount: 800, freq: 'monthly', day1: 5, actual: 800, paid: true, log: [] },
+    ],
+    daily: [{ id: 'd2', date: '2026-02-12', amt: 150, cat: 'groceries', note: 'Supermarket' }],
+  };
+  // Another year should be ignored
+  S.months['2025-12'] = {
+    ...blankMonth(),
+    incomes: [{ sid: 'i9', name: 'Old', amount: 9999, freq: 'monthly', day1: 1, recurring: true }],
+  };
+
+  const html = annualSummaryBody(S, '2026');
+  assert.ok(html.includes('2026'), 'includes requested year');
+  assert.ok(html.includes('2 months with data'), 'counts only active months in 2026');
+  assert.ok(html.includes('2 receipts'), 'counts receipts across expenses and daily entries');
+  assert.ok(html.includes('$8,000'), 'sums total earned across Jan + Feb');
+  assert.ok(html.includes('$4,850'), 'sums total spent (3000 Fixed + 1600 Savings + 250 daily)');
+  assert.ok(html.includes('20%'), 'computes savings rate (1600 / 8000 = 20%)');
+  assert.ok(html.includes('Tax-Deductible') && html.includes('$3,000'), 'aggregates tagged/deductible items');
+  assert.ok(html.includes('Groceries') && html.includes('$250'), 'aggregates daily spending by category');
+  assert.ok(!html.includes('$9,999'), 'excludes other years');
+});
+
 
 
 

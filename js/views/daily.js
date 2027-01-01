@@ -32,6 +32,7 @@ export const DailyUI = {
   q: '',
   onlyRc: false,
   searchAll: false,
+  bulkIds: new Set(),
 };
 
 function searchMatches(S, cur, lang) {
@@ -151,17 +152,34 @@ export function vDaily() {
   if (hasSearch) {
     const found = searchMatches(S, cur, lang);
     const sum = r2(found.reduce((s, r) => s + signedAmt(r.x), 0));
-    searchBox = `<section class="dsearch-res">
+    const shown = found.slice(0, 60);
+      const shownIds = new Set(shown.map((r) => r.x.id));
+      for (const id of [...DailyUI.bulkIds]) if (!shownIds.has(id)) DailyUI.bulkIds.delete(id);
+      const selN = DailyUI.bulkIds.size;
+      const allSel = shown.length > 0 && selN === shown.length;
+      const catOpts = S.settings.dcats.map((dc) => `<option value="${esc(dc.id)}">${esc(dc.emoji)} ${esc(dcName(dc, lang))}</option>`).join('');
+      const bulkBar = shown.length
+        ? `<div class="dbulk-bar">
+            <label class="check" style="font-size:13.5px"><input type="checkbox" data-dbulk-all="1"${allSel ? ' checked' : ''}> ${L('Select all', 'Seleccionar todo')}</label>
+            ${selN ? `<span class="mute" style="font-size:13px">${L('{n} selected', '{n} seleccionados', { n: selN })}</span>
+              <select id="dbulkCat" aria-label="${L('Move to category', 'Mover a categoría')}">${catOpts}</select>
+              <button type="button" class="btn small" data-act="dbulk-move">${L('Move', 'Mover')}</button>
+              <button type="button" class="btn small danger" data-act="dbulk-del">${L('Delete', 'Eliminar')}</button>` : ''}
+          </div>`
+        : '';
+      searchBox = `<section class="dsearch-res">
       <div class="ftitle">
         <h3>${L('Matching expenses', 'Gastos encontrados')} <span class="mute">${found.length} · <span class="mv">${fm(sum)}</span>${DailyUI.searchAll ? ` · ${L('All months', 'Todos los meses')}` : ''}</span></h3>
         <button class="link" data-act="dclear" style="color:var(--acc)">${L('Clear filters', 'Quitar filtros')}</button>
       </div>
+      ${bulkBar}
       ${found.length
-        ? `<ul class="dentries">${found.slice(0, 60).map(({ k, x }) => {
+        ? `<ul class="dentries dsearch-bulk">${shown.map(({ k, x }) => {
           const dc = dcOf(S, x.cat);
           const isRef = !!x.refund;
+          const chk = DailyUI.bulkIds.has(x.id);
           const dateLabel = k === cur ? sDate(pd(x.date)) : lDate(pd(x.date));
-          return `<li><span class="dbadge" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><div><b>${esc(x.note || dcName(dc, lang))}${isRef ? ` <span class="badge ref">↩ ${L('Refund', 'Reembolso')}</span>` : ''}</b><span class="dsearch-meta"><button class="link" data-act="djump" data-id="${esc(x.date)}" style="font-weight:500">${esc(dateLabel)}</button> · ${esc(dcName(dc, lang))}${x.rc && x.rc.length ? ` <button class="rcchip" data-act="rcv" data-id="${esc(x.id)}" aria-label="${L('View', 'Ver')} ${rcN(x.rc.length)}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>` : ''}</span></div><span class="num${isRef ? ' ok' : ''}">${isRef ? '+' : ''}${fm(Math.abs(x.amt))}</span><button class="iconb" data-act="dedit" data-id="${esc(x.id)}" aria-label="${L('Edit', 'Editar')}">${editIcon}</button><button class="iconb" data-act="ddel" data-id="${esc(x.id)}" aria-label="${L('Delete', 'Eliminar')}">×</button></li>`;
+          return `<li><input type="checkbox" class="dbulk-cb" data-dbulk="${esc(x.id)}"${chk ? ' checked' : ''} aria-label="${esc(x.note || dcName(dc, lang))}"><span class="dbadge" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><div><b>${esc(x.note || dcName(dc, lang))}${isRef ? ` <span class="badge ref">↩ ${L('Refund', 'Reembolso')}</span>` : ''}</b><span class="dsearch-meta"><button class="link" data-act="djump" data-id="${esc(x.date)}" style="font-weight:500">${esc(dateLabel)}</button> · ${esc(dcName(dc, lang))}${x.rc && x.rc.length ? ` <button class="rcchip" data-act="rcv" data-id="${esc(x.id)}" aria-label="${L('View', 'Ver')} ${rcN(x.rc.length)}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>` : ''}</span></div><span class="num${isRef ? ' ok' : ''}">${isRef ? '+' : ''}${fm(Math.abs(x.amt))}</span><button class="iconb" data-act="dedit" data-id="${esc(x.id)}" aria-label="${L('Edit', 'Editar')}">${editIcon}</button><button class="iconb" data-act="ddel" data-id="${esc(x.id)}" aria-label="${L('Delete', 'Eliminar')}">×</button></li>`;
         }).join('')}</ul>${found.length > 60 ? `<p class="mute" style="font-size:13px;margin:8px 0 0">${L('Showing the 60 most recent.', 'Mostrando los 60 más recientes.')}</p>` : ''}`
         : `<p class="mute" style="margin:8px 0 0">${L('No daily expenses match that search.', 'Ningún gasto diario coincide con esa búsqueda.')}</p>`}
     </section>`;

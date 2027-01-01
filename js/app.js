@@ -17,7 +17,7 @@ import { seed } from './seed.js';
 import { Store } from './storage.js';
 import { disconnectCharts, drawCF, drawNetWorth, drawSankey, wireMoneyBar, wireReportsChart } from './ui/charts.js';
 import {
-  accountModal, applyLook, assignModal, autoFillAvgModal, carryOver, catchUpModal, dailyModal, delDaily, expenseModal, incomeModal,
+  accountModal, applyLook, assignLeftoverModal, assignModal, autoFillAvgModal, carryOver, catchUpModal, dailyModal, delDaily, expenseModal, incomeModal,
   linkText, logModal, makeFav, parseAmountField, registerSettingsHooks, settingsModal, useFav, wrapUpModal,
 } from './ui/forms.js';
 import { closeModal, openModal } from './ui/modal.js';
@@ -600,6 +600,7 @@ document.addEventListener('click', (ev) => {
     case 'shortcuts': shortcutsModal(); break;
     case 'lock-now': showLockScreen(); break;
     case 'autofill-avg': autoFillAvgModal(); break;
+    case 'assign-leftover': assignLeftoverModal(); break;
     case 'feedback': feedbackModal(); break;
     case 'save-backup': saveBackup(); break;
     case 'merge-backup': openBackup('merge'); break;
@@ -672,7 +673,37 @@ document.addEventListener('click', (ev) => {
       break;
     case 'donlyrc': DailyUI.onlyRc = !DailyUI.onlyRc; render(); break;
     case 'dsearchall': DailyUI.searchAll = !DailyUI.searchAll; render(); break;
-    case 'dclear': DailyUI.q = ''; DailyUI.onlyRc = false; DailyUI.searchAll = false; DailyUI.calCat = ''; render(); break;
+    case 'dclear': DailyUI.q = ''; DailyUI.onlyRc = false; DailyUI.searchAll = false; DailyUI.calCat = ''; DailyUI.bulkIds.clear(); render(); break;
+    case 'dbulk-move': {
+      const targetCat = document.getElementById('dbulkCat')?.value;
+      if (!targetCat || !DailyUI.bulkIds.size) break;
+      Store.checkpoint();
+      let moved = 0;
+      for (const m of Object.values(Store.S.months || {})) {
+        for (const x of m.daily || []) {
+          if (DailyUI.bulkIds.has(x.id) && x.cat !== targetCat) { x.cat = targetCat; moved++; }
+        }
+      }
+      DailyUI.bulkIds.clear();
+      Store.commit();
+      showToast(L('Moved {n} {word}.', 'Se movieron {n} {word}.', { n: moved, word: pluralWord(moved, 'entry') }), moved > 0);
+      break;
+    }
+    case 'dbulk-del': {
+      if (!DailyUI.bulkIds.size) break;
+      Store.checkpoint();
+      let removed = 0;
+      for (const m of Object.values(Store.S.months || {})) {
+        if (!Array.isArray(m.daily) || !m.daily.length) continue;
+        const before = m.daily.length;
+        m.daily = m.daily.filter((x) => !DailyUI.bulkIds.has(x.id));
+        removed += before - m.daily.length;
+      }
+      DailyUI.bulkIds.clear();
+      Store.commit();
+      showToast(L('Deleted {n} {word}.', 'Se eliminaron {n} {word}.', { n: removed, word: pluralWord(removed, 'entry') }), removed > 0);
+      break;
+    }
     case 'dedit': dailyModal(id); break;
     case 'mkfav': makeFav(id); break;
     case 'rcv': rcViewer({ kind: 'd', id }, b.dataset.i); break;
@@ -837,6 +868,17 @@ $('#main').addEventListener('change', async (ev) => {
     InsightsUI.repCat = t.value;
     render();
     document.getElementById('catdetail')?.querySelector('select')?.focus();
+  } else if (t.dataset.dbulk != null) {
+    if (t.checked) DailyUI.bulkIds.add(t.dataset.dbulk);
+    else DailyUI.bulkIds.delete(t.dataset.dbulk);
+    render();
+  } else if (t.dataset.dbulkAll != null) {
+    if (t.checked) {
+      document.querySelectorAll('[data-dbulk]').forEach((cb) => DailyUI.bulkIds.add(cb.dataset.dbulk));
+    } else {
+      DailyUI.bulkIds.clear();
+    }
+    render();
   } else if (t.dataset.startbal != null) {
     Store.checkpoint();
     m.startBal = t.value === '' ? null : r2(t.value);

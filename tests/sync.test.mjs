@@ -78,11 +78,35 @@ test('shared settings: remote wins when untouched here; categories are never los
   assert.equal(S.settings.currency, 'EUR');
   assert.ok(S.settings.categories.includes('Pets'));
 
-  const S2 = state({}, { currency: 'USD' });
+  const S2 = state({}, {
+    currency: 'USD',
+    accounts: [{ id: 'a1', name: 'Checking', type: 'checking', balance: 1000 }],
+    favs: [{ id: 'f1', label: 'Coffee', amt: 5, cat: 'coffee', note: 'Cafe' }],
+    merchantRules: [{ id: 'r1', match: 'uber', cat: 'transport' }],
+    fxRates: { EUR: 1.08 },
+    netWorthHistory: { '2026-01': 1000 },
+  });
   const synced2 = syncedOf(S2);
-  S2.settings.categories.push('Kids'); // edited here too
-  applyRow(S2, { doc_key: 'settings', data: { settings: { ...sharedSettings(S2.settings), categories: ['Fixed', 'Garden'] } }, deleted: false }, synced2);
+  S2.settings.categories.push('Kids'); // edited locally too
+  const remote2 = {
+    ...sharedSettings(S2.settings),
+    categories: ['Fixed', 'Garden'],
+    dcats: [...S2.settings.dcats, { id: 'pets', emoji: '🐾', color: '#8b5cf6', name: 'Pets', link: null }],
+    accounts: [...S2.settings.accounts, { id: 'a2', name: 'Savings', type: 'savings', balance: 2500 }],
+    favs: [...S2.settings.favs, { id: 'f2', label: 'Bus', amt: 3, cat: 'transport', note: 'Metro' }],
+    merchantRules: [...S2.settings.merchantRules, { id: 'r2', match: 'costco', cat: 'groceries' }],
+    fxRates: { EUR: 1.25, GBP: 1.27 },
+    netWorthHistory: { '2026-01': 999, '2026-02': 3500 },
+  };
+  applyRow(S2, { doc_key: 'settings', data: { settings: remote2 }, deleted: false }, synced2);
   assert.ok(S2.settings.categories.includes('Kids') && S2.settings.categories.includes('Garden'));
+  assert.ok(S2.settings.dcats.some((d) => d.id === 'pets'), 'remote daily category preserved');
+  assert.ok(S2.settings.accounts.some((a) => a.id === 'a1') && S2.settings.accounts.some((a) => a.id === 'a2'), 'both accounts preserved');
+  assert.ok(S2.settings.favs.some((f) => f.id === 'f1') && S2.settings.favs.some((f) => f.id === 'f2'), 'both favorites preserved');
+  assert.ok(S2.settings.merchantRules.some((r) => r.match === 'uber') && S2.settings.merchantRules.some((r) => r.match === 'costco'), 'both merchant rules preserved');
+  assert.equal(S2.settings.fxRates.EUR, 1.08, 'local FX rate kept');
+  assert.equal(S2.settings.fxRates.GBP, 1.27, 'remote FX rate added');
+  assert.equal(S2.settings.netWorthHistory['2026-02'], 3500, 'remote Net Worth snapshot preserved');
 });
 
 test('profile brings name, language and look to a new device', () => {

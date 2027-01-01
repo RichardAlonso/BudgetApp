@@ -1,6 +1,8 @@
 /* Base reset, typography, controls, tables, badges, modals, toasts */
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
+.skip-link { position: absolute; left: -9999px; top: 8px; z-index: 10000; padding: 8px 14px; border-radius: 8px; background: var(--acc); color: var(--accink); font-weight: 600; text-decoration: none; }
+.skip-link:focus { left: 12px; }
 .scroll { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
 html { scroll-padding-top: 72px; }
 body {
