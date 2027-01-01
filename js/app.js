@@ -10,7 +10,7 @@ import {
   kLabel, kp, L, mk, mName, pd, pluralWord, r2, sDate, setLocale,
 } from './i18n.js';
 import {
-  actv, asgOf, billsDueNow, calcStartBalFromToday, dcDef, dcName, debtStart, ensureMonth, expDates, getMonth, hasAny, hasData, monthlyAvg, netWorthSummary, newMilestones, payoff, planned, savingsGoals, suggestCore, totals,
+  actv, asgOf, billsDueNow, calcStartBalFromToday, dcDef, dcName, debtStart, ensureMonth, expDates, getMonth, hasAny, hasData, monthlyAvg, netWorthSummary, newMilestones, payoff, planned, savingsGoals, snapshotNetWorth, suggestCore, totals,
 } from './math.js';
 import { rcGC, rcHydrate, rcSave, rcViewer } from './receipts.js';
 import { seed } from './seed.js';
@@ -36,6 +36,9 @@ const $ = (s) => document.querySelector(s);
 let toastTimer = null;
 let lastKnownDate = getTodayStr();
 let swWaiting = null;
+let appLocked = false;
+let pinFails = 0;
+let pinCooldownUntil = 0;
 
 const HOSTED = isHosted();
 
@@ -338,6 +341,7 @@ function renderHeader(T) {
 }
 
 function render(reason = 'render') {
+  if (appLocked) return;
   Store.memo = {};
   Store.cfMemo = {};
   applyLook();
@@ -1100,7 +1104,13 @@ function showLockScreen() {
   const pl = Store.S.settings.pinLock;
   const el = document.getElementById('lockScreen');
   if (!pl || !el) return;
+  appLocked = true;
   closeModal();
+  disconnectCharts();
+  const main = $('#main');
+  const ban = $('#banner');
+  if (main) main.innerHTML = '';
+  if (ban) ban.innerHTML = '';
   el.hidden = false;
   el.innerHTML = `<form class="lock-card" id="lockForm" novalidate>
     <div class="lock-ico" aria-hidden="true">🔐</div>
@@ -1109,18 +1119,37 @@ function showLockScreen() {
     <input id="lockPin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••" autofocus>
     <p id="lockErr" class="bad" hidden style="margin:0;font-size:13.5px"></p>
     <button type="submit" class="btn primary" style="width:100%">${L('Unlock', 'Desbloquear')}</button>
+    <p class="mute" style="font-size:12px;margin:2px 0 0">${L('Local device lock only. Clearing browser site data removes it.', 'Bloqueo solo en este dispositivo. Borrar los datos del sitio en el navegador lo elimina.')}</p>
   </form>`;
   const inp = el.querySelector('#lockPin');
   const err = el.querySelector('#lockErr');
   setTimeout(() => inp?.focus(), 30);
   el.querySelector('#lockForm').onsubmit = async (ev) => {
     ev.preventDefault();
+    const waitMs = pinCooldownUntil - Date.now();
+    if (waitMs > 0) {
+      const sec = Math.ceil(waitMs / 1000);
+      err.textContent = L('Too many attempts. Wait {s}s and try again.', 'Demasiados intentos. Espera {s}s e inténtalo de nuevo.', { s: sec });
+      err.hidden = false;
+      return;
+    }
     const ok = await verifyPin(inp.value, Store.S.settings.pinLock);
     if (ok) {
+      appLocked = false;
+      pinFails = 0;
+      pinCooldownUntil = 0;
       el.hidden = true;
       el.innerHTML = '';
+      render();
     } else {
-      err.textContent = L('Incorrect PIN. Try again.', 'PIN incorrecto. Inténtalo de nuevo.');
+      pinFails++;
+      if (pinFails >= 3) {
+        const delaySec = Math.min(30, 2 ** (pinFails - 2));
+        pinCooldownUntil = Date.now() + delaySec * 1000;
+        err.textContent = L('Incorrect PIN. Wait {s}s before trying again.', 'PIN incorrecto. Espera {s}s antes de volver a intentarlo.', { s: delaySec });
+      } else {
+        err.textContent = L('Incorrect PIN. Try again.', 'PIN incorrecto. Inténtalo de nuevo.');
+      }
       err.hidden = false;
       inp.value = '';
       inp.focus();
@@ -1129,7 +1158,7 @@ function showLockScreen() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && Store.S.settings.pinLock?.autoLock) {
+  if (document.hidden && Store.S.settings.pinLock?.autoLock && !appLocked) {
     showLockScreen();
   }
 });
@@ -1137,8 +1166,18 @@ document.addEventListener('visibilitychange', () => {
 /* Boot */
 setLocale(Store.S.settings);
 applyLook();
-render();
-if (Store.S.settings.pinLock) showLockScreen();
+if ((Store.S.settings.accounts || []).length) {
+  const curM = getCurrentMonthKey();
+  if (!Store.S.settings.netWorthHistory?.[curM]) {
+    snapshotNetWorth(Store.S, curM, Store.memo);
+    Store.save();
+  }
+}
+if (Store.S.settings.pinLock) {
+  showLockScreen();
+} else {
+  render();
+}
 setTimeout(() => rcGC().catch(() => {}), 4000);
 setTimeout(() => flushFeedbackQueue().catch(() => {}), 5000);
 window.addEventListener('online', () => { flushFeedbackQueue().catch(() => {}); });
@@ -1176,7 +1215,7 @@ if (!Store.S.settings.onboarded) {
   else if (!isOnboardingOpen()) onboarding();
 } else if (!Store.S.seeded && !Object.keys(Store.S.months).length) {
   seed();
-  render();
+  if (!appLocked) render();
 } else {
-  setTimeout(() => { handleLaunchIntents(); }, 100);
+  setTimeout(() => { if (!appLocked) handleLaunchIntents(); }, 100);
 }

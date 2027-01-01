@@ -1477,10 +1477,10 @@ td .rcchip { margin: 6px 0 0; }
 .bcal-cell.today .bcal-dn, .bcal-cell.sel .bcal-dn { color: var(--acc); }
 .bcal-pills { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .bcal-pill { font-size: 10.5px; line-height: 1.25; padding: 2px 4px; border-radius: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bcal-pill.inc { background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--acc); font-weight: 600; }
+.bcal-pill.inc { background: var(--soft); background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--acc); font-weight: 600; }
 .bcal-pill.bill { background: var(--panel); color: var(--ink); border: 1px solid var(--rule); }
 .bcal-pill.bill.paid { opacity: 0.65; text-decoration: line-through; }
-.bcal-pill.bill.over { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); border-color: transparent; font-weight: 600; }
+.bcal-pill.bill.over { background: rgba(163, 36, 47, 0.14); background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); border-color: transparent; font-weight: 600; }
 .bcal-more { font-size: 10px; color: var(--mute); padding-left: 2px; }
 .bcal-bal { font-size: 10px; color: var(--mute); text-align: right; margin-top: auto; font-variant-numeric: tabular-nums; }
 .bcal-bal.bad { color: var(--bad); font-weight: 700; }
@@ -1510,7 +1510,7 @@ td .rcchip { margin: 6px 0 0; }
 .stor-meter { margin-top: 10px; display: grid; gap: 4px; }
 .pin-setup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; margin-top: 8px; align-items: center; }
 
-.lock-overlay { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 20px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.lock-overlay { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 20px; background: var(--bg); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 .lock-overlay[hidden] { display: none; }
 .lock-card { width: 100%; max-width: 340px; padding: 26px 24px; border-radius: min(var(--rl), 20px); background: var(--panel); border: 1px solid var(--rule); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18); display: grid; gap: 12px; text-align: center; }
 .lock-ico { font-size: 36px; line-height: 1; }
