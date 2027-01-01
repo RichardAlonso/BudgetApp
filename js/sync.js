@@ -164,6 +164,22 @@ async function pullNow() {
   applyRows(rows);
 }
 
+let retryTimer = null;
+let retryAttempts = 0;
+function clearRetry() {
+  clearTimeout(retryTimer);
+  retryTimer = null;
+  retryAttempts = 0;
+}
+function scheduleRetry() {
+  if (!online() || !Cloud.household || retryAttempts >= 3) return;
+  const delay = [5000, 15000, 45000][retryAttempts++];
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => {
+    if (online() && Cloud.household && Cloud.status === 'error') syncNow();
+  }, delay);
+}
+
 export function syncNow() {
   if (!Cloud.household) return Promise.resolve();
   if (!online()) { setStatus('offline'); return Promise.resolve(); }
@@ -176,9 +192,11 @@ export function syncNow() {
       Cloud.lastSyncAt = Date.now();
       meta.lastSyncAt = Cloud.lastSyncAt;
       saveMeta();
+      clearRetry();
       setStatus('synced');
     } catch (err) {
       setStatus(online() ? 'error' : 'offline', friendly(err));
+      scheduleRetry();
     }
   });
 }
@@ -193,9 +211,11 @@ function schedulePush() {
       try {
         await pushNow();
         Cloud.lastSyncAt = Date.now();
+        clearRetry();
         setStatus('synced');
       } catch (err) {
         setStatus(online() ? 'error' : 'offline', friendly(err));
+        scheduleRetry();
       }
     });
   }, PUSH_DELAY);

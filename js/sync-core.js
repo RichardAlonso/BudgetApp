@@ -4,7 +4,7 @@
      "m-YYYY-MM"    one month (incomes, expenses, paycheck assignments, daily spending)
    Personal preferences follow the person (their profile), and device-only settings never leave the device. */
 import { keepMonth } from './math.js';
-import { mergeMonth } from './merge.js';
+import { mergeMonth, mergeSharedSettings } from './merge.js';
 
 /* Follow the person to every device they sign in on (not shared with a partner) */
 export const PERSONAL_KEYS = ['name', 'lang', 'theme', 'palette', 'font', 'shape', 'calHeat', 'onboarded'];
@@ -95,10 +95,8 @@ export function applyRow(S, row, synced = {}) {
       for (const k of Object.keys(S.settings)) if (!NOT_SHARED.has(k) && !(k in remote) && !k.startsWith('_')) delete S.settings[k];
       Object.assign(S.settings, clone(remote));
     } else {
-      // Both sides changed settings: keep this device's choices but never lose a category from the other side
-      for (const c of remote.categories || []) if (!S.settings.categories.includes(c)) S.settings.categories.push(c);
-      S.settings.catColors = { ...(remote.catColors || {}), ...(S.settings.catColors || {}) };
-      S.settings.catBuckets = { ...(remote.catBuckets || {}), ...(S.settings.catBuckets || {}) };
+      // Both sides changed settings: merge all shared collections without losing remote accounts, categories, favorites, rules, FX rates, or net worth history
+      mergeSharedSettings(S.settings, remote);
     }
     return { changed: true, hash: remoteHash };
   }

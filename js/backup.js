@@ -573,36 +573,116 @@ export function summaryBody(k) {
   ${debts ? `<h2>${L('Debts', 'Deudas')}</h2><table><thead><tr><th>${L('Debt', 'Deuda')}</th><th class="n">${L('Balance', 'Saldo')}</th><th class="n">${L('APR', 'TAE')}</th><th class="n">${L('Per month', 'Al mes')}</th><th>${L('Paid off by', 'Pagada en')}</th></tr></thead><tbody>${debts}</tbody></table>` : ''}</div>`;
 }
 
+export function annualSummaryBody(S, year, memo = {}) {
+  const lang = S.settings?.lang || getLang();
+  const yr = String(year || Store.cur.slice(0, 4));
+  const ks = [...Array(12)].map((_, i) => `${yr}-${String(i + 1).padStart(2, '0')}`).filter((k) => hasAny(S.months?.[k]));
+  let totInc = 0;
+  let totSpent = 0;
+  let totSaved = 0;
+  let rcCount = 0;
+  const byCat = {};
+  const byTag = {};
+  const byDaily = {};
+  const mRows = [];
+
+  for (const k of ks) {
+    const T = totals(S, k, memo);
+    let mSpent = 0;
+    for (const it of T.its) {
+      const v = it.act ?? it.plan;
+      mSpent += v;
+      byCat[it.e.cat] = (byCat[it.e.cat] || 0) + v;
+      if (it.e.cat === 'Savings') totSaved += v;
+      for (const tg of it.e.tags || []) byTag[tg] = (byTag[tg] || 0) + v;
+      if (!it.virtual) {
+        rcCount += (it.e.rc || []).length;
+        for (const lg of it.e.log || []) rcCount += (lg.rc || []).length;
+      }
+    }
+    if (T.loose > 0.004) {
+      mSpent += T.loose;
+      byCat.__daily = (byCat.__daily || 0) + T.loose;
+    }
+    const D = dailyMap(S, k, memo);
+    for (const [id, v] of Object.entries(D.byCat)) {
+      const cur = byDaily[id] || (byDaily[id] = { n: 0, sum: 0 });
+      cur.n += v.n;
+      cur.sum = r2(cur.sum + v.sum);
+    }
+    for (const x of S.months[k]?.daily || []) rcCount += (x.rc || []).length;
+    totInc = r2(totInc + T.income);
+    totSpent = r2(totSpent + mSpent);
+    mRows.push({ k, inc: r2(T.income), spent: r2(mSpent), left: r2(T.income - mSpent) });
+  }
+
+  const netCash = r2(totInc - totSpent);
+  const savRate = totInc > 0 ? Math.round((totSaved / totInc) * 100) : 0;
+  const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([c, v]) => {
+    const lbl = c === '__daily' ? L('Daily, no budget line', 'Diario sin partida') : tc(c);
+    const pct = totSpent > 0 ? Math.round((v / totSpent) * 100) : 0;
+    return `<tr><td>${esc(lbl)}</td><td class="n">${fm(r2(v))}</td><td class="n">${pct}%</td></tr>`;
+  }).join('');
+  const tagRows = Object.entries(byTag).sort((a, b) => b[1] - a[1]).map(([tg, v]) =>
+    `<tr><td>${esc(tc(tg))}</td><td class="n">${fm(r2(v))}</td></tr>`
+  ).join('');
+  const dailyRows = Object.entries(byDaily).sort((a, b) => b[1].sum - a[1].sum).map(([id, v]) => {
+    const c = dcOf(S, id);
+    return `<tr><td>${esc(c.emoji)} ${esc(dcName(c, lang))}</td><td class="n">${v.n}</td><td class="n">${fm(v.sum)}</td></tr>`;
+  }).join('');
+  const moRowsHtml = mRows.map((r) =>
+    `<tr><td>${esc(kLabel(r.k))}</td><td class="n">${fm(r.inc)}</td><td class="n">${fm(r.spent)}</td><td class="n${r.left < 0 ? ' bad' : ''}">${fm(r.left)}</td></tr>`
+  ).join('');
+
+  return `<div class="ps"><h1>${L('Annual & tax summary', 'Resumen anual y fiscal')} · ${esc(yr)}</h1><p class="sub">${L('{mo} with data', '{mo} con datos', { mo: moN(ks.length) })}${rcCount ? ` · ${rcN(rcCount)}` : ''} · ${L('Printed', 'Impreso el')} ${dfmt(Date.now(), { month: 'long', day: 'numeric', year: 'numeric' })}</p>
+  <div class="k"><div><b>${fm(totInc)}</b>${L('Total earned', 'Total ingresado')}</div><div><b>${fm(totSpent)}</b>${L('Total spent', 'Total gastado')}</div><div><b class="${netCash < 0 ? 'bad' : ''}">${fm(netCash)}</b>${L('Net cash surplus', 'Excedente neto')}</div><div><b>${savRate}%</b>${L('Of income saved', 'Del ingreso ahorrado')}</div></div>
+  <h2>${L('Month by month', 'Mes a mes')}</h2><table><thead><tr><th>${L('Month', 'Mes')}</th><th class="n">${L('Income', 'Ingresos')}</th><th class="n">${L('Spent', 'Gastado')}</th><th class="n">${L('Left over', 'Sobrante')}</th></tr></thead><tbody>${moRowsHtml || `<tr><td colspan="4">${L('No data for this year yet.', 'Aún no hay datos para este año.')}</td></tr>`}</tbody></table>
+  ${catRows ? `<h2>${L('Spending by category', 'Gasto por categoría')}</h2><table><thead><tr><th>${L('Category', 'Categoría')}</th><th class="n">${L('Total', 'Total')}</th><th class="n">%</th></tr></thead><tbody>${catRows}</tbody></table>` : ''}
+  ${tagRows ? `<h2>${L('Tagged & deductible categories', 'Categorías etiquetadas / deducibles')}</h2><table><thead><tr><th>${L('Tag', 'Etiqueta')}</th><th class="n">${L('Total', 'Total')}</th></tr></thead><tbody>${tagRows}</tbody></table>` : ''}
+  ${dailyRows ? `<h2>${L('Daily spending', 'Gastos diarios')}</h2><table><thead><tr><th>${L('Category', 'Categoría')}</th><th class="n">${L('Entries', 'Gastos')}</th><th class="n">${L('Total', 'Total')}</th></tr></thead><tbody>${dailyRows}</tbody></table>` : ''}</div>`;
+}
+
 export function summaryModal() {
   const cur = Store.cur;
-  if (!hasAny(getMonth(Store.S, cur))) {
+  const yr = cur.slice(0, 4);
+  const hasCur = hasAny(getMonth(Store.S, cur));
+  const hasYr = Object.keys(Store.S.months || {}).some((k) => k.startsWith(yr + '-') && hasAny(Store.S.months[k]));
+  if (!hasCur && !hasYr) {
     Store.toast(L('Nothing planned for {m} yet.', 'Aún no hay nada para {m}.', { m: kLabel(cur) }));
     return;
   }
-  const body = summaryBody(cur);
-  const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${L('Budget', 'Presupuesto')} ${kLabel(cur)}</title><style>body{margin:24px}${PS_CSS}</style></head><body>${body}</body></html>`;
-  openModal(
-    `<h2 id="dlgTitle">${L('One-page summary', 'Resumen de una página')}</h2>
-     <p class="mute" style="margin:0 0 12px">${L('Paychecks, every expense with its due date and status, daily spending and your debts for {m}.', 'Cobros, cada gasto con su fecha y estado, gastos diarios y tus deudas de {m}.', { m: kLabel(cur) })}</p>
+  let mode = hasCur ? 'month' : 'annual';
+  const draw = (d) => {
+    const body = mode === 'annual' ? annualSummaryBody(Store.S, yr, Store.memo) : summaryBody(cur);
+    const title = mode === 'annual' ? `${L('Annual & tax summary', 'Resumen anual y fiscal')} ${yr}` : `${L('Budget', 'Presupuesto')} ${kLabel(cur)}`;
+    const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{margin:24px}${PS_CSS}</style></head><body>${body}</body></html>`;
+    d.innerHTML = `<h2 id="dlgTitle">${L('Printable summary', 'Resumen imprimible')}</h2>
+     <div class="fchips" role="tablist" style="margin:0 0 10px">
+       ${hasCur ? `<button type="button" class="fchip" role="tab" data-smode="month" aria-selected="${mode === 'month'}">📄 ${esc(kLabel(cur))}</button>` : ''}
+       <button type="button" class="fchip" role="tab" data-smode="annual" aria-selected="${mode === 'annual'}">📑 ${L('Annual / Tax', 'Anual / Fiscal')} (${esc(yr)})</button>
+     </div>
+     <p class="mute" style="margin:0 0 12px">${mode === 'annual'
+       ? L('Full-year income, category totals, tagged deductible items, and daily spending for {y}.', 'Ingresos del año, totales por categoría, partidas etiquetadas y gastos diarios de {y}.', { y: yr })
+       : L('Paychecks, every expense with its due date and status, daily spending and your debts for {m}.', 'Cobros, cada gasto con su fecha y estado, gastos diarios y tus deudas de {m}.', { m: kLabel(cur) })}</p>
      <div class="psprev"><style>${PS_CSS}</style>${body}</div>
-     <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Close', 'Cerrar')}</button><button class="btn" id="psdl">${L('Download', 'Descargar')}</button><button class="btn primary" id="pspr">${L('Print', 'Imprimir')}</button></div>`,
-    (d) => {
-      d.querySelector('#pspr').onclick = () => {
-        const ps = document.getElementById('printSheet');
-        ps.innerHTML = `<style>${PS_CSS}</style>${body}`;
-        try { window.print(); } catch {}
-        setTimeout(() => Store.toast(L('If nothing opened, use Download, then print that file.', 'Si no se abrió nada, usa Descargar e imprime ese archivo.')), 800);
-      };
-      d.querySelector('#psdl').onclick = async () => {
-        const name = `budget-summary-${cur}.html`;
-        try {
-          await download(name, doc, 'text/html');
-          Store.toast(L('Saved {name}', 'Guardado {name}', { name }));
-        } catch {
-          Store.toast(L('The download was cancelled or blocked.', 'La descarga se canceló o bloqueó.'));
-        }
-      };
-    },
-    true
-  );
+     <div class="actions"><span class="sp"></span><button class="btn ghost" data-close>${L('Close', 'Cerrar')}</button><button class="btn" id="psdl">${L('Download', 'Descargar')}</button><button class="btn primary" id="pspr">${L('Print', 'Imprimir')}</button></div>`;
+    d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = closeModal));
+    d.querySelectorAll('[data-smode]').forEach((b) => (b.onclick = () => { mode = b.dataset.smode; draw(d); }));
+    d.querySelector('#pspr').onclick = () => {
+      const ps = document.getElementById('printSheet');
+      ps.innerHTML = `<style>${PS_CSS}</style>${body}`;
+      try { window.print(); } catch {}
+      setTimeout(() => Store.toast(L('If nothing opened, use Download, then print that file.', 'Si no se abrió nada, usa Descargar e imprime ese archivo.')), 800);
+    };
+    d.querySelector('#psdl').onclick = async () => {
+      const name = mode === 'annual' ? `budget-annual-${yr}.html` : `budget-summary-${cur}.html`;
+      try {
+        await download(name, doc, 'text/html');
+        Store.toast(L('Saved {name}', 'Guardado {name}', { name }));
+      } catch {
+        Store.toast(L('The download was cancelled or blocked.', 'La descarga se canceló o bloqueó.'));
+      }
+    };
+  };
+  openModal('', (d) => draw(d), true);
 }
