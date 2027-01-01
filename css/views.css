@@ -1648,3 +1648,11 @@ td .rcchip { margin: 6px 0 0; }
 .dbulk-cb { margin: 0; accent-color: var(--acc); cursor: pointer; }
 .sk-node:focus-visible, .nw-pt:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 4px; }
 
+/* v4.3: What-If simulator grid, recurring favorites editor, E2EE locked status */
+.wf-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.wf-grid label { display: grid; gap: 4px; font-size: 13px; font-weight: 500; }
+.favedit-rec { grid-template-columns: 28px minmax(90px, 1fr) 82px 96px 86px 26px !important; }
+@media (max-width: 640px) { .favedit-rec { grid-template-columns: 28px 1fr 76px 26px !important; } }
+.cloud-status[data-s="locked"] .dot { background: var(--warn); }
+
+

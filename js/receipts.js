@@ -1,7 +1,8 @@
-/* IndexedDB receipt storage (photos & PDFs) supporting daily entries, bills, and expense log items */
+/* IndexedDB receipt storage (photos & PDFs) supporting daily entries, bills, and expense log items + optional cloud sync */
 import { esc, fm, getLang, kLabel, L, lDate, pd, rcN, sDate, tc, uid } from './i18n.js';
 import { dcName, dcOf, getMonth } from './math.js';
 import { Store } from './storage.js';
+import { Cloud, syncDeleteReceipt, syncDownloadReceipt, syncUploadReceipt } from './sync.js';
 import { closeModal, openModal } from './ui/modal.js';
 
 export const RC = { db: null, cache: new Map(), mem: new Map(), max: 900000, maxCache: 30 };
@@ -66,7 +67,7 @@ export async function rcStats() {
   return { count: all.length, bytes };
 }
 
-export async function rcGet(id) {
+export async function rcGet(id, opts = {}) {
   if (RC.cache.has(id)) {
     const hit = RC.cache.get(id);
     cacheSet(id, hit);
@@ -79,6 +80,13 @@ export async function rcGet(id) {
     r = RC.mem.get(id) || null;
   }
   if (r && !rcOk(r)) r = null;
+  if (!r && !opts.skipCloud && Cloud.household && !Cloud.e2eeLocked) {
+    const remote = await syncDownloadReceipt(id);
+    if (remote && rcOk(remote)) {
+      await rcPut(remote);
+      return remote;
+    }
+  }
   if (r) cacheSet(id, r);
   return r;
 }
@@ -89,6 +97,7 @@ export async function rcDel(id) {
   try {
     await idbReq((await rcStore('readwrite')).delete(id));
   } catch {}
+  if (Cloud.household) syncDeleteReceipt(id).catch(() => {});
 }
 
 export async function wipeAllReceipts() {
@@ -208,6 +217,7 @@ export async function rcSave(file) {
   const o = await rcFromFile(file);
   const r = { id: 'r' + uid() + uid(), type: o.type, data: o.data, at: Date.now() };
   await rcPut(r);
+  if (Cloud.household && !Cloud.e2eeLocked) syncUploadReceipt(r.id, r).catch(() => {});
   return r.id;
 }
 

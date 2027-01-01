@@ -1,10 +1,11 @@
-/* Hub 4: Forecast — Sub-tabs: Cash Flow (scrubber + Cash-Gap Rescue) · Debts (Avalanche vs. Snowball) · Accounts & Net Worth */
+/* Hub 4: Forecast — Sub-tabs: Cash Flow (scrubber + Cash-Gap Rescue + What-If) · Calendar · Goals · Debts · Accounts */
 import { ACCOUNT_TYPES } from '../constants.js';
 import {
   addM, cap, dfmt, dim, ds, esc, fm, fmCompact, getToday, getTodayStr, kLabel, kp, kShort, L, lDate, mName, moN, pluralWord, r2, sDate, wdShort, wk0,
 } from '../i18n.js';
 import {
-  cashflow, cashGapRescue, catColor, cfStart, debtPlan, debtStart, getMonth, hasData, isOccurrencePaid, monthlyAvg, netWorthSummary, payoff, planned, totals,
+  accountSpendMap, cashflow, cashGapRescue, catColor, cfStart, debtPlan, debtStart, fund, fundStart, getMonth, goalProgress,
+  hasData, isOccurrencePaid, monthlyAvg, netWorthSummary, payoff, planned, simulateCashflow, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
 import { emptyCard } from './home.js';
@@ -16,6 +17,13 @@ export const DebtSimUI = {
 };
 export const BillCalUI = {
   selDay: null,
+};
+export const WhatIfUI = {
+  open: false,
+  incomeDelta: '',
+  expenseDelta: '',
+  oneTimeAmt: '',
+  oneTimeDay: '15',
 };
 
 export function whatIf(e, B, P, base, x) {
@@ -83,6 +91,19 @@ export function renderDebtSimSummary(rows, cur) {
     ${plan.order.length > 1 ? `<ol class="sim-order">${orderHtml}</ol>` : ''}`;
 }
 
+export function renderWhatIfResult(S, cur, start) {
+  const res = simulateCashflow(S, cur, start, WhatIfUI, Store.memo);
+  if (!res.hasChange) {
+    return `<p class="mute" style="margin:10px 0 0;font-size:13.5px">${L('Enter a change above (or tap a preset) to see how it affects your lowest balance and month-end cash without changing your real budget.', 'Escribe un cambio arriba (o toca un ejemplo) para ver cómo afecta tu punto más bajo y tu saldo final sin cambiar tu presupuesto real.')}</p>`;
+  }
+  const fmtD = (d) => (Math.abs(d) < 0.005 ? fm(0) : `${d > 0 ? '+' : '−'}${fm(Math.abs(d))}`);
+  return `<div class="figs cf3" style="margin-top:12px">
+    <div class="fig"><b class="${res.sim.low.v < -0.004 ? 'bad' : ''}">${fm(res.sim.low.v)}</b><span>${L('Simulated lowest', 'Mínimo simulado')} (${fmtD(res.lowDelta)})</span></div>
+    <div class="fig"><b>${fm(res.sim.end)}</b><span>${L('Simulated month end', 'Cierre simulado')} (${fmtD(res.endDelta)})</span></div>
+    <div class="fig"><b class="${res.sim.low.v < -0.004 ? 'bad' : 'ok'}">${res.sim.low.v < -0.004 ? L('Overdraft dip', 'Saldo negativo') : L('Stays positive', 'Sigue en positivo')}</b><span>${res.sim.low.v < -0.004 ? L('Dips below zero on {date}', 'Baja de cero el {date}', { date: sDate(res.sim.low.t) }) : L('No cash gap in this scenario', 'Sin descubierto en este escenario')}</span></div>
+  </div>`;
+}
+
 function vCashflow() {
   const S = Store.S;
   const cur = Store.cur;
@@ -119,6 +140,27 @@ function vCashflow() {
       </div>`
     : '';
 
+  const wfPanel = `<section class="card-panel whatif-box" style="margin:16px 0">
+    <div class="secthead" style="margin-bottom:${WhatIfUI.open ? '10px' : '0'}">
+      <h3 style="margin:0">🧪 ${L('What-If cash flow simulator', 'Simulador de flujo “¿Qué pasaría si…?”')}</h3>
+      <button type="button" class="btn small" data-act="wf-toggle" aria-expanded="${WhatIfUI.open}">${WhatIfUI.open ? L('Hide', 'Ocultar') : L('Try a scenario', 'Probar escenario')}</button>
+    </div>
+    ${WhatIfUI.open ? `
+      <div class="fchips" style="margin-bottom:10px">
+        <button type="button" class="fchip" data-act="wf-preset" data-id="inc-500">−500 ${L('income', 'ingresos')}</button>
+        <button type="button" class="fchip" data-act="wf-preset" data-id="exp+200">+200 ${L('bill', 'gasto')}</button>
+        <button type="button" class="fchip" data-act="wf-preset" data-id="once1000">1,000 ${L('one-time', 'único')}</button>
+        <button type="button" class="fchip" data-act="wf-reset">${L('Reset', 'Reiniciar')}</button>
+      </div>
+      <div class="wf-grid">
+        <label>${L('Income change (+/−)', 'Cambio en ingresos (+/−)')}<input type="number" step="50" inputmode="decimal" data-wf="incomeDelta" value="${esc(WhatIfUI.incomeDelta)}" placeholder="-500"></label>
+        <label>${L('Monthly bills change (+/−)', 'Cambio en gastos (+/−)')}<input type="number" step="25" inputmode="decimal" data-wf="expenseDelta" value="${esc(WhatIfUI.expenseDelta)}" placeholder="200"></label>
+        <label>${L('One-time expense', 'Gasto puntual')}<input type="number" step="50" min="0" inputmode="decimal" data-wf="oneTimeAmt" value="${esc(WhatIfUI.oneTimeAmt)}" placeholder="1000"></label>
+        <label>${L('On day', 'El día')}<input type="number" min="1" max="31" inputmode="numeric" data-wf="oneTimeDay" value="${esc(WhatIfUI.oneTimeDay)}" placeholder="15"></label>
+      </div>
+      <div id="wfOut">${renderWhatIfResult(S, cur, start)}</div>` : ''}
+  </section>`;
+
   return `<div class="secthead"><h2>${L('Cash flow for', 'Flujo de caja de')} ${kLabel(cur)}</h2></div>
     <div class="cfin">
       <label>${L('Checking balance on {m} 1', 'Saldo en cuenta el 1 de {ml}', { m: mName(mo), ml: mName(mo).toLowerCase() })}<input type="number" step="0.01" inputmode="decimal" data-startbal="1" value="${m.startBal != null ? m.startBal : ''}" placeholder="${st ? st.v.toFixed(2) : '0.00'}"></label>
@@ -130,6 +172,7 @@ function vCashflow() {
       ${C.reserved > 0 ? `<div class="fig"><b>${fm(C.reserved)}</b><span>${L('Of that, set aside for {m} bills', 'De eso, apartado para pagos de {ml}', { m: esc(nextName), ml: esc(nextName.toLowerCase()) })}</span></div>` : `<div class="fig"><b>${fm(r2(C.end - start))}</b><span>${L('Change over the month', 'Cambio en el mes')}</span></div>`}
     </div>
     ${rescueHtml}
+    ${wfPanel}
     <div class="chart-readout" id="cfReadout" style="margin-top:18px"></div>
     <div class="cfchart" role="img" aria-label="${L('Checking balance through the month', 'Saldo de la cuenta durante el mes')}: ${fm(start)} → ${fm(C.end)}"><svg id="cfsvg"></svg></div>
     <div class="cal">${cells}</div><ol class="agenda">${agenda}</ol>
@@ -224,9 +267,11 @@ function vAccounts() {
       : `<p class="xnote">✓ ${L('<b>No credit card float:</b> your checking & cash ({cash}) fully cover your credit card balances ({cc}).', '<b>Sin deuda flotante:</b> tu cuenta y efectivo ({cash}) cubren por completo tus tarjetas ({cc}).', { cash: fm(nw.liquidCash), cc: fm(nw.credit) })}</p>`)
     : '';
 
+  const accSpend = accountSpendMap(S, cur, Store.memo);
   const cards = nw.accounts.map((a) => {
     const meta = ACCOUNT_TYPES.find((t) => t.id === a.type) || ACCOUNT_TYPES[0];
     const isCC = meta.liability;
+    const sp = accSpend[a.id];
     return `<article class="acard">
       <div class="acard-head">
         <span class="acard-ico" aria-hidden="true">${meta.emoji}</span>
@@ -237,6 +282,7 @@ function vAccounts() {
         <button class="btn small" data-act="edit-account" data-id="${esc(a.id)}">${L('Edit', 'Editar')}</button>
       </div>
       <div class="acard-bal ${isCC ? 'bad' : ''}">${isCC ? '−' : ''}${fm(a.balance)}</div>
+      ${sp ? `<p class="mute" style="margin:6px 0 0;font-size:13px">${L('{amt} tagged in {m} ({n}×)', '{amt} etiquetado en {m} ({n}×)', { amt: fm(sp.sum), m: esc(kShort(cur)), n: sp.n })}</p>` : ''}
     </article>`;
   }).join('');
 
@@ -268,6 +314,93 @@ function vAccounts() {
       </div>
       <div class="acards">${cards}</div>
     </section>`;
+}
+
+function vGoals() {
+  const S = Store.S;
+  const cur = Store.cur;
+  const m = getMonth(S, cur);
+  const goals = (m.expenses || []).filter((e) => +e.goalTarget > 0);
+  const funds = (m.expenses || []).filter((e) => e.freq === 'every_n_months' && fund(e, cur));
+
+  if (!goals.length && !funds.length) {
+    return `<div class="empty">
+      <h2>🎯 ${L('Goals & sinking funds', 'Metas y fondos de reserva')}</h2>
+      <p>${L('Create a Savings expense with a target amount (like an emergency fund or vacation) or a multi-month bill (like car insurance every 6 months) to track every milestone here.', 'Crea una partida de Ahorro con una meta (como fondo de emergencia o vacaciones) o un pago cada varios meses (como el seguro del coche) para ver todo tu progreso aquí.')}</p>
+      <div class="row"><button class="btn primary" data-act="add-exp" data-cat="Savings">+ ${L('Add savings goal', 'Añadir meta de ahorro')}</button></div>
+    </div>`;
+  }
+
+  const goalItems = goals.map((e) => {
+    const saved = goalProgress(S, e, cur, Store.memo);
+    const target = +e.goalTarget || 1;
+    const pct = Math.min(100, Math.max(0, (saved / target) * 100));
+    const monthly = planned(S, e, cur, Store.memo);
+    const rest = r2(Math.max(0, target - saved));
+    const mo = rest <= 0 ? 0 : monthly > 0 ? Math.ceil(rest / monthly) : null;
+    const eta = mo === 0 ? L('Goal reached!', '¡Meta alcanzada!') : mo ? kLabel(addM(cur, mo - 1)) : L('Set a monthly amount', 'Define un monto mensual');
+    return { e, saved, target, pct, monthly, rest, mo, eta };
+  });
+
+  const fundItems = funds.map((e) => {
+    const f = fund(e, cur);
+    const p = planned(S, e, cur, Store.memo);
+    const bal = e.fundBal != null ? r2(fundStart(S, e, cur, Store.memo) + p) : f.saved;
+    const pct = Math.min(100, Math.max(0, (bal / Math.max(0.01, f.total)) * 100));
+    return { e, f, p, bal, pct };
+  });
+
+  const totGoalSaved = r2(goalItems.reduce((s, g) => s + g.saved, 0));
+  const totGoalTarget = r2(goalItems.reduce((s, g) => s + g.target, 0));
+  const totFundSaved = r2(fundItems.reduce((s, x) => s + x.bal, 0));
+  const totMonthly = r2(goalItems.reduce((s, g) => s + g.monthly, 0) + fundItems.reduce((s, x) => s + x.p, 0));
+
+  const goalCards = goalItems.map((g) => `<article class="dcard">
+    <header>
+      <h3>🎯 ${esc(g.e.name)}</h3>
+      <div class="row" style="gap:6px">
+        <button class="btn small primary" data-act="log" data-id="${esc(g.e.sid)}">+ ${L('Contribute', 'Aportar')}</button>
+        <button class="btn small" data-act="edit-exp" data-id="${esc(g.e.sid)}">${L('Edit', 'Editar')}</button>
+      </div>
+    </header>
+    <div class="prog" style="margin:8px 0"><div class="track" style="height:12px"><i style="width:${g.pct}%;background:${g.rest <= 0 ? 'var(--ok)' : catColor(S, g.e.cat)}"></i></div></div>
+    <dl>
+      <div><dt>${L('Saved', 'Ahorrado')}</dt><dd class="ok">${fm(g.saved)}</dd></div>
+      <div><dt>${L('Target', 'Meta')}</dt><dd>${fm(g.target)}</dd></div>
+      <div><dt>${L('Per month', 'Al mes')}</dt><dd>${fm(g.monthly)}</dd></div>
+      <div><dt>${L('Est. done', 'Estimado')}</dt><dd>${esc(g.eta)}</dd></div>
+    </dl>
+  </article>`).join('');
+
+  const fundCards = fundItems.map((x) => `<article class="dcard">
+    <header>
+      <h3>🪣 ${esc(x.e.name)}</h3>
+      <button class="btn small" data-act="edit-exp" data-id="${esc(x.e.sid)}">${L('Edit', 'Editar')}</button>
+    </header>
+    <div class="prog" style="margin:8px 0"><div class="track" style="height:12px"><i style="width:${x.pct}%;background:${catColor(S, x.e.cat)}"></i></div></div>
+    <dl>
+      <div><dt>${L('Set aside', 'Apartado')}</dt><dd>${fm(x.bal)}</dd></div>
+      <div><dt>${L('Bill total', 'Total del pago')}</dt><dd>${fm(x.f.total)}</dd></div>
+      <div><dt>${L('This month', 'Este mes')}</dt><dd>${fm(x.p)}</dd></div>
+      <div><dt>${L('Next due', 'Próximo pago')}</dt><dd>${esc(lDate(x.f.due))}</dd></div>
+    </dl>
+  </article>`).join('');
+
+  return `<section class="hero rise">
+      <div>
+        <p class="kicker">${L('Goals & sinking funds', 'Metas y fondos de reserva')}</p>
+        <div class="big">${fm(r2(totGoalSaved + totFundSaved))}</div>
+        <p class="say">${L('Combined savings across {g} goal(s) and {f} sinking fund(s).', 'Ahorro combinado en {g} meta(s) y {f} fondo(s) de reserva.', { g: goalItems.length, f: fundItems.length })}</p>
+      </div>
+      <div class="figs">
+        <div class="fig"><b class="ok">${fm(totGoalSaved)}</b><span>${L('Saved toward goals', 'Ahorrado en metas')}</span></div>
+        <div class="fig"><b>${totGoalTarget > 0 ? `${Math.round((totGoalSaved / totGoalTarget) * 100)}%` : '—'}</b><span>${L('Of {amt} target', 'De {amt} objetivo', { amt: fm(totGoalTarget) })}</span></div>
+        <div class="fig"><b>${fm(totFundSaved)}</b><span>${L('In sinking funds', 'En fondos de reserva')}</span></div>
+        <div class="fig"><b>${fm(totMonthly)}</b><span>${L('Monthly pace', 'Ritmo mensual')}</span></div>
+      </div>
+    </section>
+    ${goalItems.length ? `<section class="sect"><div class="secthead"><h2>🎯 ${L('Savings goals', 'Metas de ahorro')}</h2><button class="btn primary" data-act="add-exp" data-cat="Savings">+ ${L('Add savings goal', 'Añadir meta de ahorro')}</button></div><div class="dcards">${goalCards}</div></section>` : ''}
+    ${fundItems.length ? `<section class="sect"><div class="secthead"><h2>🪣 ${L('Sinking funds', 'Fondos de reserva')}</h2><button class="btn" data-act="add-exp">+ ${L('Add sinking fund', 'Añadir fondo')}</button></div><div class="dcards">${fundCards}</div></section>` : ''}`;
 }
 
 function vBillCalendar() {
@@ -382,11 +515,14 @@ function vBillCalendar() {
 export function vForecast() {
   const sub = Store.S.settings.forecastSub || 'cashflow';
   const accCount = (Store.S.settings.accounts || []).length;
+  const m = getMonth(Store.S, Store.cur);
+  const goalCount = (m.expenses || []).filter((e) => +e.goalTarget > 0 || e.freq === 'every_n_months').length;
   const subnav = `<div class="subnav" role="tablist" aria-label="${L('Forecast sections', 'Secciones de Pronóstico')}">
     <button role="tab" data-sub="cashflow" aria-selected="${sub === 'cashflow'}">${L('Cash flow', 'Flujo de caja')}</button>
     <button role="tab" data-sub="calendar" aria-selected="${sub === 'calendar'}">📅 ${L('Calendar', 'Calendario')}</button>
+    <button role="tab" data-sub="goals" aria-selected="${sub === 'goals'}">🎯 ${L('Goals', 'Metas')}${goalCount ? ` <span class="tab-badge">${goalCount}</span>` : ''}</button>
     <button role="tab" data-sub="debts" aria-selected="${sub === 'debts'}">${L('Debts', 'Deudas')}</button>
     <button role="tab" data-sub="accounts" aria-selected="${sub === 'accounts'}">${L('Accounts', 'Cuentas')}${accCount ? ` <span class="tab-badge">${accCount}</span>` : ''}</button>
   </div>`;
-  return subnav + (sub === 'calendar' ? vBillCalendar() : sub === 'debts' ? vDebts() : sub === 'accounts' ? vAccounts() : vCashflow());
+  return subnav + (sub === 'calendar' ? vBillCalendar() : sub === 'goals' ? vGoals() : sub === 'debts' ? vDebts() : sub === 'accounts' ? vAccounts() : vCashflow());
 }

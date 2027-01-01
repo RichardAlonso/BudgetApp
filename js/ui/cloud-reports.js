@@ -1,8 +1,9 @@
-/* Cloud-powered screens: long-term Trends (Insights) and change history with restore (Account & sync) */
+/* Cloud-powered screens: long-term Trends (Insights) and change history with month picker & diff restore (Account & sync) */
 import { esc, fm, kLabel, kShort, L, tc } from '../i18n.js';
-import { catColor } from '../math.js';
+import { catColor, hasAny } from '../math.js';
 import { Store } from '../storage.js';
-import { authorTag, cachedReport, Cloud, loadActivity, loadReport, monthVersions, restoreMonth } from '../sync.js';
+import { authorTag, cachedReport, Cloud, loadActivity, loadReport, monthVersions, onCloudChange, restoreMonth } from '../sync.js';
+import { diffMonthSnapshots } from '../sync-core.js';
 import { closeModal, confirmDialog, openModal } from './modal.js';
 
 export const TrendsUI = { months: 12, error: '' };
@@ -21,6 +22,12 @@ const pct = (n) => (n == null ? '' : `${n > 0 ? '▲' : n < 0 ? '▼' : '•'} $
 /* ---------- Insights → Trends across every month in the cloud ---------- */
 export function cloudTrendsSection() {
   if (!Cloud.household) return '';
+  if (Cloud.e2ee) {
+    return `<section class="sect card-panel" id="cloudTrends">
+      <div class="secthead"><h2>📈 ${L('Long-term trends', 'Tendencias a largo plazo')}</h2></div>
+      <p class="mute" style="margin:0">🔐 ${L('Cloud trends are paused while zero-knowledge encryption is on so no amounts are stored unencrypted on the server. Use the local multi-month reports below.', 'Las tendencias en la nube se pausan mientras el cifrado de conocimiento cero está activo para no guardar montos sin cifrar en el servidor. Usa los informes locales de abajo.')}</p>
+    </section>`;
+  }
   const { data: r, fresh } = cachedReport(TrendsUI.months);
   const chips = [[12, L('12 months', '12 meses')], [24, L('24 months', '24 meses')], [0, L('All time', 'Todo')]]
     .map(([n, l]) => `<button class="fchip" data-trend="${n}" aria-pressed="${TrendsUI.months === n}">${l}</button>`).join('');
@@ -108,12 +115,19 @@ export function activityBox() {
     <div id="cActivity" class="cloud-activity"><p class="mute">${L('Loading…', 'Cargando…')}</p></div>`;
 }
 
-let activityCache = { at: 0, rows: null };
+let activityCache = { at: 0, hid: null, rows: null };
+onCloudChange(() => {
+  if (!Cloud.household || Cloud.household.id !== activityCache.hid) {
+    activityCache = { at: 0, hid: Cloud.household?.id || null, rows: null };
+  }
+});
+
 export function wireActivity(d) {
   const box = d.querySelector('#cActivity');
   if (!box) return;
-  const fresh = activityCache.rows && Date.now() - activityCache.at < 15000;
-  const load = fresh ? Promise.resolve(activityCache.rows) : loadActivity(15).then((rows) => { activityCache = { at: Date.now(), rows }; return rows; });
+  const hid = Cloud.household?.id || null;
+  const fresh = activityCache.rows && activityCache.hid === hid && Date.now() - activityCache.at < 15000;
+  const load = fresh ? Promise.resolve(activityCache.rows) : loadActivity(15).then((rows) => { activityCache = { at: Date.now(), hid, rows }; return rows; });
   load.then((rows) => {
     if (!box.isConnected) return;
     if (!rows.length) { box.innerHTML = `<p class="mute">${L('Nothing yet. Changes from every device show up here.', 'Nada aún. Aquí aparecen los cambios de cada dispositivo.')}</p>`; return; }
@@ -131,27 +145,53 @@ function describe(data) {
   return L('{i} income · {e} bills · {d} daily ({amt})', '{i} ingresos · {e} gastos · {d} diarios ({amt})', { i: n(data.incomes), e: n(data.expenses), d: n(data.daily), amt: fm(spent) });
 }
 
-export function historyModal(k) {
+function formatDiff(curM, snapM) {
+  const df = diffMonthSnapshots(curM, snapM);
+  if (df.same) return L('Matches current copy', 'Igual a la copia actual');
+  const parts = [];
+  if (df.addedExp.length) parts.push(`+${df.addedExp.length} ${L('bills', 'gastos')} (${df.addedExp.slice(0, 2).join(', ')})`);
+  if (df.removedExp.length) parts.push(`−${df.removedExp.length} ${L('bills', 'gastos')} (${df.removedExp.slice(0, 2).join(', ')})`);
+  if (df.changedExp.length) parts.push(`${df.changedExp.length} ${L('edited', 'editados')} (${df.changedExp.slice(0, 2).map((x) => x.name).join(', ')})`);
+  if (df.dailyCountDelta !== 0 || Math.abs(df.dailyAmtDelta) > 0.004) {
+    const sign = df.dailyAmtDelta >= 0 ? '+' : '−';
+    parts.push(`${L('Daily', 'Diario')} ${df.dailyCountDelta >= 0 ? '+' : ''}${df.dailyCountDelta} (${sign}${fm(Math.abs(df.dailyAmtDelta))})`);
+  }
+  return parts.join(' · ') || L('Minor changes', 'Cambios menores');
+}
+
+export function historyModal(initialK) {
+  let k = initialK || Store.cur;
+  const monthOpts = [...new Set([k, Store.cur, ...Object.keys(Store.S.months || {}).filter((mk) => hasAny(Store.S.months[mk]))])].sort().reverse();
   const memberName = (uid) => {
     if (uid === Cloud.user?.id) return L('You', 'Tú');
     return Cloud.members.find((m) => m.user_id === uid)?.display_name || L('Partner', 'Pareja');
   };
-  openModal(`<h2 id="dlgTitle">🕘 ${L('History of {m}', 'Historial de {m}', { m: esc(kLabel(k)) })}</h2>
+  const draw = (d) => {
+    d.innerHTML = `<div class="secthead" style="margin-bottom:8px">
+      <h2 id="dlgTitle" style="margin:0">🕘 ${L('History of {m}', 'Historial de {m}', { m: esc(kLabel(k)) })}</h2>
+      <select id="hMonth" aria-label="${L('Choose month', 'Elegir mes')}" style="width:auto">${monthOpts.map((mk) => `<option value="${esc(mk)}"${mk === k ? ' selected' : ''}>${esc(kLabel(mk))}</option>`).join('')}</select>
+    </div>
     <p class="mute" style="margin:0 0 10px">${L('The cloud keeps the last 30 copies of each month. Putting one back is a normal change: your partner gets it too, and you can undo it.', 'La nube guarda las últimas 30 copias de cada mes. Recuperar una es un cambio normal: tu pareja también lo recibe y puedes deshacerlo.')}</p>
     <div id="hList"><p class="mute">${L('Loading…', 'Cargando…')}</p></div>
-    <div class="actions"><span class="sp"></span><button class="btn primary" data-close>${L('Close', 'Cerrar')}</button></div>`, (d) => {
+    <div class="actions"><span class="sp"></span><button class="btn primary" data-close>${L('Close', 'Cerrar')}</button></div>`;
     d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = closeModal));
+    d.querySelector('#hMonth').onchange = (e) => { k = e.target.value; draw(d); };
     const box = d.querySelector('#hList');
+    const curMonthData = Store.S.months[k] || null;
     monthVersions(k).then((rows) => {
       if (!box.isConnected) return;
       if (!rows.length) { box.innerHTML = `<p class="mute">${L('No earlier copies of this month yet.', 'Aún no hay copias anteriores de este mes.')}</p>`; return; }
-      box.innerHTML = `<ul class="cloud-feed">${rows.map((v, i) => `<li><span><b>${esc(ago(v.saved_at))}</b> · ${esc(memberName(v.saved_by))}<br><span class="mute" style="font-size:13px">${esc(v.deleted ? L('Month cleared', 'Mes borrado') : describe(v.data))}</span></span><button type="button" class="btn small" data-restore="${i}">${L('Put back', 'Recuperar')}</button></li>`).join('')}</ul>`;
+      box.innerHTML = `<ul class="cloud-feed">${rows.map((v, i) => {
+        const sub = v.locked ? L('Encrypted (unlock to preview)', 'Cifrado (desbloquea para ver)') : v.deleted ? L('Month cleared', 'Mes borrado') : `${describe(v.data)} · ${formatDiff(curMonthData, v.data)}`;
+        return `<li><span><b>${esc(ago(v.saved_at))}</b> · ${esc(memberName(v.saved_by))}<br><span class="mute" style="font-size:13px">${esc(sub)}</span></span>${v.locked ? '' : `<button type="button" class="btn small" data-restore="${i}">${L('Put back', 'Recuperar')}</button>`}</li>`;
+      }).join('')}</ul>`;
       box.querySelectorAll('[data-restore]').forEach((b) => (b.onclick = () => {
         const v = rows[+b.dataset.restore];
+        const diffSummary = v.deleted ? L('Month cleared', 'Mes borrado') : `${describe(v.data)} · ${formatDiff(curMonthData, v.data)}`;
         confirmDialog({
           title: L('Put back this copy of {m}?', '¿Recuperar esta copia de {m}?', { m: kLabel(k) }),
           message: L('{m} will look exactly like it did then. You can undo this.', '{m} quedará exactamente como estaba entonces. Puedes deshacerlo.', { m: kLabel(k) }),
-          detail: v.deleted ? L('Month cleared', 'Mes borrado') : describe(v.data),
+          detail: diffSummary,
           danger: false,
           confirmLabel: L('Put back', 'Recuperar'),
           onConfirm: () => {
@@ -161,5 +201,6 @@ export function historyModal(k) {
         });
       }));
     }).catch((err) => { if (box.isConnected) box.innerHTML = `<p class="bad">${esc((err && err.message) || '')}</p>`; });
-  }, true);
+  };
+  openModal('', (d) => draw(d), true);
 }

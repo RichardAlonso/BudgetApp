@@ -4,13 +4,13 @@ import {
   kLabel, kp, kShort, L, lDate, pd, plural, pluralWord, r2, rcN, sDate, wdShort, wk0,
 } from '../i18n.js';
 import {
-  actv, catColor, dailyMap, dailyStatus, dcName, dcOf, getMonth, limitState, lineName, linkSid, monthPace, planned,
+  actv, catColor, dailyMap, dailyStatus, dcName, dcOf, dueRecurringFavs, getMonth, limitState, lineName, linkSid, monthPace, planned,
   signedAmt, suggestMerchants, totals,
 } from '../math.js';
 import { guessDailyCategory } from '../csv.js';
 import { rcGallery, rcThumb } from '../receipts.js';
 import { Store } from '../storage.js';
-import { authorTag, isShared, memberName } from '../sync.js';
+import { authorTag, Cloud, isShared, memberName } from '../sync.js';
 import { addDaily, catChips, clearDraft, DRAFT_QA_KEY, favRow, linkText, loadDraft, parseAmountField, saveDraft, wireMathInput } from '../ui/forms.js';
 import { parseVoiceExpense, startVoiceCapture, supportsVoice } from '../voice.js';
 import { editIcon, greetingCard, limitBox } from './home.js';
@@ -22,9 +22,16 @@ function byWho(x) {
   return n ? ` · <span class="by">${L('by {name}', 'por {name}', { name: esc(n) })}</span>` : '';
 }
 
+function accLabel(S, accId) {
+  if (!accId) return '';
+  const a = (S.settings.accounts || []).find((x) => x.id === accId);
+  return a ? ` · <span class="by">${esc(a.name)}</span>` : '';
+}
+
 export const DailyUI = {
   selDay: null,
   calCat: '',
+  byFilter: '', // '' = all | author tag
   qaCat: null,
   qaRefund: false,
   qaManualCat: false,
@@ -43,10 +50,12 @@ function searchMatches(S, cur, lang) {
     const list = S.months[k]?.daily || [];
     for (const x of list) {
       if (DailyUI.calCat && x.cat !== DailyUI.calCat) continue;
+      if (DailyUI.byFilter && x.by !== DailyUI.byFilter) continue;
       if (DailyUI.onlyRc && !(x.rc && x.rc.length)) continue;
       if (q) {
         const dc = dcOf(S, x.cat);
-        const hay = `${x.note || ''} ${dcName(dc, lang)} ${x.date} ${x.amt} ${fm(x.amt)} ${x.refund ? 'refund reembolso' : ''}`.toLowerCase();
+        const acc = x.acc ? (S.settings.accounts || []).find((a) => a.id === x.acc)?.name || '' : '';
+        const hay = `${x.note || ''} ${dcName(dc, lang)} ${acc} ${x.date} ${x.amt} ${fm(x.amt)} ${x.refund ? 'refund reembolso' : ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       out.push({ k, x });
@@ -108,12 +117,12 @@ export function vDaily() {
     : `<div class="fig"><b>${fm(avg)}</b><span>${L('Average per day', 'Promedio por día')}</span></div>`;
 
   const sd = D.byDay[DailyUI.selDay];
-  const items = sd ? [...sd.items] : [];
+  const items = sd ? [...sd.items].filter((x) => !DailyUI.byFilter || x.by === DailyUI.byFilter) : [];
   const dayList = items.length
     ? `<ul class="dentries">${items.map((x) => {
       const dc = dcOf(S, x.cat);
       const isRef = !!x.refund;
-      return `<li><span class="dbadge" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><div><b>${esc(x.note || dcName(dc, lang))}${isRef ? ` <span class="badge ref">↩ ${L('Refund', 'Reembolso')}</span>` : ''}</b><span class="mute">${esc(dcName(dc, lang))}${byWho(x)}${linkSid(S, cur, x.cat) ? '' : ` · ${L('no budget line', 'sin partida')}`}${x.rc && x.rc.length ? ` <button class="rcchip" data-act="rcv" data-id="${esc(x.id)}" aria-label="${L('View', 'Ver')} ${rcN(x.rc.length)}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>` : ''}</span></div><span class="num${isRef ? ' ok' : ''}">${isRef ? '+' : ''}${fm(Math.abs(x.amt))}</span>${isRef ? '<span></span>' : `<button class="iconb star" data-act="mkfav" data-id="${esc(x.id)}" aria-label="${L('Save as favorite', 'Guardar como favorito')}" title="${L('Save as favorite', 'Guardar como favorito')}">☆</button>`}<button class="iconb" data-act="dedit" data-id="${esc(x.id)}" aria-label="${L('Edit', 'Editar')}">${editIcon}</button><button class="iconb" data-act="ddel" data-id="${esc(x.id)}" aria-label="${L('Delete', 'Eliminar')}">×</button></li>`;
+      return `<li><span class="dbadge" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><div><b>${esc(x.note || dcName(dc, lang))}${isRef ? ` <span class="badge ref">↩ ${L('Refund', 'Reembolso')}</span>` : ''}</b><span class="mute">${esc(dcName(dc, lang))}${byWho(x)}${accLabel(S, x.acc)}${linkSid(S, cur, x.cat) ? '' : ` · ${L('no budget line', 'sin partida')}`}${x.rc && x.rc.length ? ` <button class="rcchip" data-act="rcv" data-id="${esc(x.id)}" aria-label="${L('View', 'Ver')} ${rcN(x.rc.length)}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>` : ''}</span></div><span class="num${isRef ? ' ok' : ''}">${isRef ? '+' : ''}${fm(Math.abs(x.amt))}</span>${isRef ? '<span></span>' : `<button class="iconb star" data-act="mkfav" data-id="${esc(x.id)}" aria-label="${L('Save as favorite', 'Guardar como favorito')}" title="${L('Save as favorite', 'Guardar como favorito')}">☆</button>`}<button class="iconb" data-act="dedit" data-id="${esc(x.id)}" aria-label="${L('Edit', 'Editar')}">${editIcon}</button><button class="iconb" data-act="ddel" data-id="${esc(x.id)}" aria-label="${L('Delete', 'Eliminar')}">×</button></li>`;
     }).join('')}</ul>`
     : `<p class="mute dempty">${DailyUI.selDay > todayStr ? L('Nothing planned for this day.', 'Nada previsto para este día.') : L('No spending this day. A good day!', 'Sin gastos este día. ¡Buen día!')}</p>`;
 
@@ -147,27 +156,27 @@ export function vDaily() {
     </form>
   </aside>`;
 
-  const hasSearch = Boolean(DailyUI.q.trim() || DailyUI.onlyRc || DailyUI.searchAll);
+  const hasSearch = Boolean(DailyUI.q.trim() || DailyUI.onlyRc || DailyUI.searchAll || DailyUI.byFilter);
   let searchBox = '';
   if (hasSearch) {
     const found = searchMatches(S, cur, lang);
     const sum = r2(found.reduce((s, r) => s + signedAmt(r.x), 0));
     const shown = found.slice(0, 60);
-      const shownIds = new Set(shown.map((r) => r.x.id));
-      for (const id of [...DailyUI.bulkIds]) if (!shownIds.has(id)) DailyUI.bulkIds.delete(id);
-      const selN = DailyUI.bulkIds.size;
-      const allSel = shown.length > 0 && selN === shown.length;
-      const catOpts = S.settings.dcats.map((dc) => `<option value="${esc(dc.id)}">${esc(dc.emoji)} ${esc(dcName(dc, lang))}</option>`).join('');
-      const bulkBar = shown.length
-        ? `<div class="dbulk-bar">
-            <label class="check" style="font-size:13.5px"><input type="checkbox" data-dbulk-all="1"${allSel ? ' checked' : ''}> ${L('Select all', 'Seleccionar todo')}</label>
-            ${selN ? `<span class="mute" style="font-size:13px">${L('{n} selected', '{n} seleccionados', { n: selN })}</span>
-              <select id="dbulkCat" aria-label="${L('Move to category', 'Mover a categoría')}">${catOpts}</select>
-              <button type="button" class="btn small" data-act="dbulk-move">${L('Move', 'Mover')}</button>
-              <button type="button" class="btn small danger" data-act="dbulk-del">${L('Delete', 'Eliminar')}</button>` : ''}
-          </div>`
-        : '';
-      searchBox = `<section class="dsearch-res">
+    const shownIds = new Set(shown.map((r) => r.x.id));
+    for (const id of [...DailyUI.bulkIds]) if (!shownIds.has(id)) DailyUI.bulkIds.delete(id);
+    const selN = DailyUI.bulkIds.size;
+    const allSel = shown.length > 0 && selN === shown.length;
+    const catOpts = S.settings.dcats.map((dc) => `<option value="${esc(dc.id)}">${esc(dc.emoji)} ${esc(dcName(dc, lang))}</option>`).join('');
+    const bulkBar = shown.length
+      ? `<div class="dbulk-bar">
+          <label class="check" style="font-size:13.5px"><input type="checkbox" data-dbulk-all="1"${allSel ? ' checked' : ''}> ${L('Select all', 'Seleccionar todo')}</label>
+          ${selN ? `<span class="mute" style="font-size:13px">${L('{n} selected', '{n} seleccionados', { n: selN })}</span>
+            <select id="dbulkCat" aria-label="${L('Move to category', 'Mover a categoría')}">${catOpts}</select>
+            <button type="button" class="btn small" data-act="dbulk-move">${L('Move', 'Mover')}</button>
+            <button type="button" class="btn small danger" data-act="dbulk-del">${L('Delete', 'Eliminar')}</button>` : ''}
+        </div>`
+      : '';
+    searchBox = `<section class="dsearch-res">
       <div class="ftitle">
         <h3>${L('Matching expenses', 'Gastos encontrados')} <span class="mute">${found.length} · <span class="mv">${fm(sum)}</span>${DailyUI.searchAll ? ` · ${L('All months', 'Todos los meses')}` : ''}</span></h3>
         <button class="link" data-act="dclear" style="color:var(--acc)">${L('Clear filters', 'Quitar filtros')}</button>
@@ -179,11 +188,38 @@ export function vDaily() {
           const isRef = !!x.refund;
           const chk = DailyUI.bulkIds.has(x.id);
           const dateLabel = k === cur ? sDate(pd(x.date)) : lDate(pd(x.date));
-          return `<li><input type="checkbox" class="dbulk-cb" data-dbulk="${esc(x.id)}"${chk ? ' checked' : ''} aria-label="${esc(x.note || dcName(dc, lang))}"><span class="dbadge" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><div><b>${esc(x.note || dcName(dc, lang))}${isRef ? ` <span class="badge ref">↩ ${L('Refund', 'Reembolso')}</span>` : ''}</b><span class="dsearch-meta"><button class="link" data-act="djump" data-id="${esc(x.date)}" style="font-weight:500">${esc(dateLabel)}</button> · ${esc(dcName(dc, lang))}${x.rc && x.rc.length ? ` <button class="rcchip" data-act="rcv" data-id="${esc(x.id)}" aria-label="${L('View', 'Ver')} ${rcN(x.rc.length)}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>` : ''}</span></div><span class="num${isRef ? ' ok' : ''}">${isRef ? '+' : ''}${fm(Math.abs(x.amt))}</span><button class="iconb" data-act="dedit" data-id="${esc(x.id)}" aria-label="${L('Edit', 'Editar')}">${editIcon}</button><button class="iconb" data-act="ddel" data-id="${esc(x.id)}" aria-label="${L('Delete', 'Eliminar')}">×</button></li>`;
+          return `<li><input type="checkbox" class="dbulk-cb" data-dbulk="${esc(x.id)}"${chk ? ' checked' : ''} aria-label="${esc(x.note || dcName(dc, lang))}"><span class="dbadge" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><div><b>${esc(x.note || dcName(dc, lang))}${isRef ? ` <span class="badge ref">↩ ${L('Refund', 'Reembolso')}</span>` : ''}</b><span class="dsearch-meta"><button class="link" data-act="djump" data-id="${esc(x.date)}" style="font-weight:500">${esc(dateLabel)}</button> · ${esc(dcName(dc, lang))}${byWho(x)}${accLabel(S, x.acc)}${x.rc && x.rc.length ? ` <button class="rcchip" data-act="rcv" data-id="${esc(x.id)}" aria-label="${L('View', 'Ver')} ${rcN(x.rc.length)}">🧾${x.rc.length > 1 ? ' ' + x.rc.length : ''}</button>` : ''}</span></div><span class="num${isRef ? ' ok' : ''}">${isRef ? '+' : ''}${fm(Math.abs(x.amt))}</span><button class="iconb" data-act="dedit" data-id="${esc(x.id)}" aria-label="${L('Edit', 'Editar')}">${editIcon}</button><button class="iconb" data-act="ddel" data-id="${esc(x.id)}" aria-label="${L('Delete', 'Eliminar')}">×</button></li>`;
         }).join('')}</ul>${found.length > 60 ? `<p class="mute" style="font-size:13px;margin:8px 0 0">${L('Showing the 60 most recent.', 'Mostrando los 60 más recientes.')}</p>` : ''}`
         : `<p class="mute" style="margin:8px 0 0">${L('No daily expenses match that search.', 'Ningún gasto diario coincide con esa búsqueda.')}</p>`}
     </section>`;
   }
+
+  /* Partner filter chips when budget is shared or multiple authors exist in this month */
+  const authorTags = [...new Set((getMonth(S, cur).daily || []).map((x) => x.by).filter(Boolean))];
+  const meTag = authorTag();
+  const memberChips = (isShared() || authorTags.length > 1)
+    ? (() => {
+      const tags = isShared()
+        ? Cloud.members.map((m) => ({ tag: m.user_id.slice(0, 8), label: m.user_id.slice(0, 8) === meTag ? L('You', 'Tú') : (m.display_name || L('Partner', 'Pareja')) }))
+        : authorTags.map((t) => ({ tag: t, label: t === meTag ? L('You', 'Tú') : (memberName(t) || L('Partner', 'Pareja')) }));
+      return tags.map((m) => `<button class="fchip" data-act="dby" data-id="${esc(m.tag)}" aria-pressed="${DailyUI.byFilter === m.tag}">👤 ${esc(m.label)}</button>`).join('');
+    })()
+    : '';
+
+  /* Scheduled recurring daily favorites due on or before today */
+  const dueFavs = dueRecurringFavs(S, cur, now);
+  const recurBox = dueFavs.length
+    ? `<div class="alert recur-box" style="margin-bottom:14px">
+        <div class="secthead" style="margin-bottom:6px">
+          <b>🔁 ${L('Recurring quick-logs due ({n})', 'Gastos frecuentes pendientes ({n})', { n: dueFavs.length })}</b>
+          <button type="button" class="btn small primary" data-act="log-recur-all">${L('Log all', 'Registrar todos')}</button>
+        </div>
+        <div class="favs">${dueFavs.map((d) => {
+          const dc = dcOf(S, d.fav.cat);
+          return `<button type="button" class="fav" data-act="log-recur" data-id="${esc(d.fav.id)}" data-date="${esc(d.date)}"><span>${esc(dc.emoji)}</span><b>${esc(d.fav.label || d.fav.note || dcName(dc, lang))}</b><small>${fm(d.fav.amt)} · ${sDate(pd(d.date))}</small></button>`;
+        }).join('')}</div>
+      </div>`
+    : '';
 
   const pace = monthPace(cur, now);
   const paceTitle = pace ? L('Month pace: day {d} of {n} ({pct}%)', 'Ritmo del mes: día {d} de {n} ({pct}%)', { d: pace.day, n: pace.totalDays, pct: pace.pct }) : '';
@@ -219,10 +255,12 @@ export function vDaily() {
   return `${greetingCard(totals(S, cur, Store.memo))}<div class="secthead"><h2>${L('Daily spending', 'Gastos diarios')} · ${kLabel(cur)}</h2><div class="row"><button class="fchip" data-act="heat" aria-pressed="${heat}">${L('Heatmap', 'Mapa de calor')}</button><button class="btn small" data-act="import-csv">⬆ ${L('Import CSV', 'Importar CSV')}</button><button class="btn primary" data-act="quick-add">${L('+ Add expense', '+ Añadir gasto')}</button></div></div>
     <div class="figs dstats rise"><div class="fig"><b>${fm(D.total)}</b><span>${L('spent · {n} {word}', 'gastado · {n} {word}', { n: D.n, word: pluralWord(D.n, 'entry') })}</span></div>${budgetFig}${paceFig}<div class="fig"><b>${big ? fm(big[1].sum) : '—'}</b><span>${big ? L('Biggest day', 'Día de más gasto') + ' · ' + sDate(pd(big[0])) : L('Biggest day', 'Día de más gasto')}</span></div></div>
     ${D.loose > 0.004 ? `<p class="xnote">${L('{amt} this month isn’t counted toward any budget line, so it isn’t in your planned vs. spent numbers.', '{amt} de este mes no cuentan para ninguna partida, así que no aparecen en previsto vs. gastado.', { amt: fm(D.loose) })} <button class="link" data-act="settings-daily" style="color:var(--acc)">${L('Choose where daily expenses count', 'Elegir dónde cuentan los gastos diarios')}</button></p>` : ''}
+    ${recurBox}
     ${limitBox(cur)}
     <div class="filters">
       <input type="search" data-dsearch="1" value="${esc(DailyUI.q)}" placeholder="${L('Search notes, categories, amounts…', 'Buscar notas, categorías, montos…')}" aria-label="${L('Search daily expenses', 'Buscar gastos diarios')}">
       <div class="fchips" role="group">
+        ${memberChips}
         <button class="fchip" data-act="donlyrc" aria-pressed="${DailyUI.onlyRc}">🧾 ${L('Has receipt', 'Con recibo')}</button>
         <button class="fchip" data-act="dsearchall" aria-pressed="${DailyUI.searchAll}">${L('All months', 'Todos los meses')}</button>
       </div>

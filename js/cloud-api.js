@@ -139,6 +139,39 @@ export const CloudAPI = {
     const c = await getClient();
     must(await c.from('household_members').update({ display_name: (name || '').slice(0, 40) || null }).eq('household_id', hid).eq('user_id', uid));
   },
+  async renameHousehold(hid, name) {
+    const c = await getClient();
+    const clean = String(name || '').trim().slice(0, 60);
+    if (!clean) throw new Error('Enter a name for your shared budget.');
+    must(await c.from('households').update({ name: clean }).eq('id', hid));
+    return clean;
+  },
+
+  /* ---------- Cloud receipts (private Supabase Storage bucket) ---------- */
+  async uploadReceipt(hid, id, blob) {
+    const c = await getClient();
+    const { error } = await c.storage.from('receipts').upload(`${hid}/${id}`, blob, {
+      upsert: true,
+      contentType: blob.type || 'application/octet-stream',
+    });
+    if (error) throw Object.assign(new Error(error.message || 'Receipt upload failed'), { status: error.statusCode });
+  },
+  async downloadReceipt(hid, id) {
+    const c = await getClient();
+    const { data, error } = await c.storage.from('receipts').download(`${hid}/${id}`);
+    if (error) {
+      if (error.statusCode === '404' || error.status === 404 || /not found/i.test(error.message || '')) return null;
+      throw Object.assign(new Error(error.message || 'Receipt download failed'), { status: error.statusCode });
+    }
+    return data || null;
+  },
+  async deleteReceipt(hid, id) {
+    const c = await getClient();
+    const { error } = await c.storage.from('receipts').remove([`${hid}/${id}`]);
+    if (error && !/not found/i.test(error.message || '')) {
+      throw Object.assign(new Error(error.message || 'Receipt delete failed'), { status: error.statusCode });
+    }
+  },
 
   /* ---------- Budget documents ---------- */
   async pullDocs(hid, since) {

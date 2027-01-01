@@ -8,7 +8,7 @@ export const COLS = [
   'term_months', 'recurring', 'actual', 'paid', 'goal_target', 'goal_saved', 'goal_saved_month',
   'pay_from_last_month', 'debt_balance', 'debt_apr', 'debt_balance_month', 'fund_balance',
   'fund_balance_month', 'also_categories', 'start_balance', 'spend_date', 'paycheck', 'value', 'notes',
-  'envelope_rollover', 'fitid',
+  'envelope_rollover', 'fitid', 'account',
 ];
 
 const cell = (v, text) => {
@@ -57,14 +57,14 @@ export function toCSV(S, keys) {
       debt_balance: e.debtBal ?? '', debt_apr: e.debtApr ?? '', debt_balance_month: e.debtAsOf ?? '',
       fund_balance: e.fundBal ?? '', fund_balance_month: e.fundAsOf ?? '',
       also_categories: (e.tags || []).join(' | '), notes: e.notes,
-      envelope_rollover: e.rollover ? 'true' : '',
+      envelope_rollover: e.rollover ? 'true' : '', account: e.acc || '',
     }));
     m.expenses.forEach((e) => (e.log || []).forEach((x) => row({
       record: 'spend', month: k, id: e.sid, spend_date: x.date, value: signedAmt(x), notes: x.note,
     })));
     (m.daily || []).forEach((x) => row({
       record: 'daily', month: k, id: x.cat, name: dcName(dcOf(S, x.cat), lang), spend_date: x.date, value: signedAmt(x), notes: x.note,
-      fitid: x.fitid || '',
+      fitid: x.fitid || '', account: x.acc || '',
     }));
     if (m.startBal != null) row({ record: 'start_balance', month: k, start_balance: m.startBal });
     for (const key in m.over) row({ record: 'paycheck_override', month: k, paycheck: key, value: m.over[key] });
@@ -278,6 +278,7 @@ export function fromCSV(text, { lang = 'en' } = {}) {
         tags: g(r, 'also_categories').split('|').map((x) => txt(x.trim())).filter(Boolean),
         fundBal: num(g(r, 'fund_balance')),
         fundAsOf: normMonth(g(r, 'fund_balance_month'), dmy) || (num(g(r, 'fund_balance')) != null ? mo : null),
+        acc: g(r, 'account') || null,
         log: [],
         notes: txt(g(r, 'notes')),
       });
@@ -300,6 +301,8 @@ export function fromCSV(text, { lang = 'en' } = {}) {
         if (v < 0) entry.refund = true;
         const fid = g(r, 'fitid');
         if (fid) entry.fitid = fid;
+        const acc = g(r, 'account');
+        if (acc) entry.acc = acc;
         m.daily.push(entry);
         n++;
       }

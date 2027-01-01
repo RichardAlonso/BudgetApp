@@ -4,9 +4,10 @@ import {
 } from '../i18n.js';
 import {
   catAvgCompare, catColor, dailyMap, dcName, dcOf, debtStart, emergencyRunway, fund, fundStart, getMonth, goalProgress,
-  hasAny, linkSid, monthlyAvg, needsWantsSplit, netWorthSummary, payoff, subscriptionRadar, totals,
+  hasAny, linkSid, monthlyAvg, needsWantsSplit, netWorthSummary, partnerSplit, payoff, subscriptionRadar, totals,
 } from '../math.js';
 import { Store } from '../storage.js';
+import { authorTag, isShared, memberName } from '../sync.js';
 import { emptyCard } from './home.js';
 import { cloudTrendsSection } from '../ui/cloud-reports.js';
 
@@ -18,6 +19,37 @@ export const InsightsUI = {
 const UNB = '__daily';
 const catLabel = (c) => (c === UNB ? L('Daily, no budget line', 'Diario sin partida') : tc(c));
 const catCol2 = (S, c) => (c === UNB ? '#7d8790' : catColor(S, c));
+
+function partnerSplitCard(cur) {
+  const S = Store.S;
+  const pct = S.settings.partnerSplit ?? 50;
+  const sp = partnerSplit(S, cur, pct, authorTag());
+  if (!sp || (!isShared() && sp.tags.length < 2)) return '';
+  const meTag = authorTag();
+  const myName = sp.primary === meTag ? L('You', 'Tú') : (memberName(sp.primary) || L('You', 'Tú'));
+  const pName = sp.partner ? (memberName(sp.partner) || L('Partner', 'Pareja')) : L('Partner', 'Pareja');
+  const verdict = sp.direction === 'even'
+    ? `<span class="ok">✓ ${L('All settled for {m}!', '¡Cuentas saldadas en {m}!', { m: esc(kLabel(cur)) })}</span>`
+    : sp.direction === 'to_me'
+      ? `<b>${esc(pName)}</b> ${L('owes', 'le debe a')} <b>${esc(myName)}</b> <b class="ok mv">${fm(sp.owed)}</b>`
+      : `<b>${esc(myName)}</b> ${L('owes', 'le debe a')} <b>${esc(pName)}</b> <b class="warn mv">${fm(sp.owed)}</b>`;
+  return `<section class="sect card-panel" id="partnerSplitCard">
+    <div class="secthead">
+      <h2>🤝 ${L('Shared split settlement', 'Liquidación compartida')} · ${esc(kLabel(cur))}</h2>
+      <span class="mute">${L('Split ratio', 'Reparto')}: <b>${sp.mySharePct}% / ${100 - sp.mySharePct}%</b></span>
+    </div>
+    <div class="figs cf3">
+      <div class="fig"><b>${fm(sp.mine)}</b><span>${esc(myName)} (${sp.mySharePct}% ${L('share', 'parte')}: ${fm(sp.myTarget)})</span></div>
+      <div class="fig"><b>${fm(sp.theirs)}</b><span>${esc(pName)} (${100 - sp.mySharePct}% ${L('share', 'parte')}: ${fm(r2(sp.total - sp.myTarget))})</span></div>
+      <div class="fig"><b class="${sp.direction === 'even' ? 'ok' : ''}">${fm(sp.owed)}</b><span>${verdict}</span></div>
+    </div>
+    <label style="display:flex;align-items:center;gap:12px;margin-top:12px;font-size:13.5px">
+      <span class="mute">${esc(myName)} ${sp.mySharePct}%</span>
+      <input type="range" min="0" max="100" step="5" value="${sp.mySharePct}" data-psplit="1" aria-label="${L('Your share percentage', 'Tu porcentaje de reparto')}" style="flex:1">
+      <span class="mute">${esc(pName)} ${100 - sp.mySharePct}%</span>
+    </label>
+  </section>`;
+}
 
 function needsWantsCard(ks) {
   const S = Store.S;
@@ -316,6 +348,7 @@ export function vInsights() {
 
   return `<div class="secthead"><h2>${L('Insights', 'Informes')} · ${ks.length === 1 ? kLabel(ks[0]) : `${kShort(ks[0])} – ${kShort(ks[ks.length - 1])}`}</h2>${nav}</div>
     ${yearReviewBanner}
+    ${partnerSplitCard(cur)}
     ${cloudTrendsSection()}
     <div class="figs cf3 f4"><div class="fig"><b>${fm(totInc / rows.length)}</b><span>${L('Average income', 'Ingreso promedio')}</span></div><div class="fig"><b>${fm(totSpent / rows.length)}</b><span>${L('Average spent', 'Gasto promedio')}</span></div><div class="fig"><b>${rate}%</b><span>${L('Of income saved', 'Del ingreso ahorrado')}</span></div><div class="fig"><b>${topCat ? esc(catLabel(topCat)) : '—'}</b><span>${L('Biggest spending category', 'Mayor categoría de gasto')}</span></div></div>
     <div class="grid2 sect">${needsWantsCard(ks)}${subRadarCard(cur)}</div>

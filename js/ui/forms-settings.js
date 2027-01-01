@@ -4,7 +4,7 @@ import { exportBillsICS, exportModal, importModal, openBackup, saveBackup } from
 import { hashPin, supportsCrypto } from "../crypto.js";
 import { feedbackModal } from "../feedback.js";
 import {
-  addM, esc, getCurrentMonthKey, getLang, kLabel, L, lDate, r2, rcN, setLocale, tc, uid,
+  addM, esc, getCurrentMonthKey, getLang, kLabel, L, lDate, r2, rcN, setLocale, tc, uid, wkday,
 } from "../i18n.js";
 import {
   catBucket, catColor, dcDef, dcName, dcOf, getMonth,
@@ -100,7 +100,7 @@ export function settingsModal(initialTab) {
         <div class="dcedit">${st.dcats.map((dc) => `<div class="dcrow" data-dc="${esc(dc.id)}"><input class="emo" maxlength="4" value="${esc(dc.emoji)}" aria-label="Emoji" data-dce="emoji"><input type="color" value="${esc(dc.color)}" aria-label="Color" data-dce="color"><input value="${esc(dcName(dc, lang))}" maxlength="30" aria-label="${L('Name', 'Nombre')}" data-dce="name"><select data-dce="link" aria-label="${L('Counts toward', 'Cuenta para')}">${lineOpts(dc.link, L('Same as above', 'Igual que arriba'))}</select><input data-dce="limit" type="number" min="0" step="1" inputmode="decimal" value="${+dc.limit > 0 ? esc(dc.limit) : ''}" placeholder="${L('No limit', 'Sin límite')}" aria-label="${L('Monthly limit', 'Límite mensual')}">${usedD.has(dc.id) || st.dcats.length < 2 ? '<span></span>' : `<button type="button" class="link rmx" data-rmdc="${esc(dc.id)}" aria-label="${L('Remove', 'Quitar')}">×</button>`}</div>`).join('')}</div>
         <div style="display:flex;gap:8px;margin-top:10px"><input id="ndc" placeholder="${L('New daily category', 'Nueva categoría diaria')}" maxlength="30"><button class="btn" id="adc">${L('Add', 'Añadir')}</button></div>
         <h3 class="seth">⭐ ${L('Favorites', 'Favoritos')}</h3>
-        ${st.favs.length ? `<div class="dcedit">${st.favs.map((fv) => { const dc = dcOf(S, fv.cat); return `<div class="favedit" data-fv="${esc(fv.id)}"><span class="dbadge sm" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><input data-fve="note" maxlength="40" value="${esc(fv.note)}" placeholder="${esc(dcName(dc, lang))}" aria-label="${L('Name', 'Nombre')}"><input data-fve="amt" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(fv.amt)}" aria-label="${L('Amount', 'Monto')}"><button type="button" class="link rmx" data-rmfv="${esc(fv.id)}" aria-label="${L('Remove', 'Quitar')}">×</button></div>`; }).join('')}</div>` : `<p class="mute" style="font-size:14px;margin:0">${L('No favorites yet. In Daily, tap ☆ next to any expense to add it here.', 'Aún no hay favoritos. En Diario, toca ☆ junto a cualquier gasto para añadirlo aquí.')}</p>`}
+        ${st.favs.length ? `<div class="dcedit">${st.favs.map((fv) => { const dc = dcOf(S, fv.cat); const rf = fv.recurFreq || 'none'; return `<div class="favedit favedit-rec" data-fv="${esc(fv.id)}"><span class="dbadge sm" style="--c:${esc(dc.color)}" aria-hidden="true">${esc(dc.emoji)}</span><input data-fve="note" maxlength="40" value="${esc(fv.note)}" placeholder="${esc(dcName(dc, lang))}" aria-label="${L('Name', 'Nombre')}"><input data-fve="amt" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(fv.amt)}" aria-label="${L('Amount', 'Monto')}"><select data-fve="recurFreq" aria-label="${L('Schedule', 'Frecuencia')}"><option value="none"${rf === 'none' ? ' selected' : ''}>${L('One-off', 'Manual')}</option><option value="monthly"${rf === 'monthly' ? ' selected' : ''}>${L('Monthly', 'Mensual')}</option><option value="weekly"${rf === 'weekly' ? ' selected' : ''}>${L('Weekly', 'Semanal')}</option></select>${rf === 'monthly' ? `<input data-fve="recurDay" type="number" min="1" max="31" value="${esc(fv.recurDay || 1)}" aria-label="${L('Day of month', 'Día del mes')}" title="${L('Day of month', 'Día del mes')}">` : rf === 'weekly' ? `<select data-fve="recurDay" aria-label="${L('Day of week', 'Día de la semana')}">${[0, 1, 2, 3, 4, 5, 6].map((wd) => `<option value="${wd}"${+(fv.recurDay ?? 1) === wd ? ' selected' : ''}>${esc(wkday(Date.UTC(2026, 1, 1 + wd)))}</option>`).join('')}</select>` : '<span></span>'}<button type="button" class="link rmx" data-rmfv="${esc(fv.id)}" aria-label="${L('Remove', 'Quitar')}">×</button></div>`; }).join('')}</div>` : `<p class="mute" style="font-size:14px;margin:0">${L('No favorites yet. In Daily, tap ☆ next to any expense to add it here.', 'Aún no hay favoritos. En Diario, toca ☆ junto a cualquier gasto para añadirlo aquí.')}</p>`}
         <h3 class="seth">🏷️ ${L('Merchant auto-category rules', 'Reglas automáticas de comercios')}</h3>
         <p class="mute" style="margin:-6px 0 6px;font-size:13px">${L('When a note or imported bank row contains this text, always pick this category.', 'Cuando una nota o extracto bancario contenga este texto, asigna siempre esta categoría.')}</p>
         ${(st.merchantRules || []).length ? `<div class="dcedit">${st.merchantRules.map((r) => `<div class="mrule-row" data-mr="${esc(r.id)}"><input data-mre="match" maxlength="60" value="${esc(r.match)}" aria-label="${L('Merchant contains', 'El comercio contiene')}"><select data-mre="cat" aria-label="${L('Category', 'Categoría')}">${st.dcats.map((dc) => `<option value="${esc(dc.id)}"${dc.id === r.cat ? ' selected' : ''}>${esc(dc.emoji)} ${esc(dcName(dc, lang))}</option>`).join('')}</select><button type="button" class="link rmx" data-rmmr="${esc(r.id)}" aria-label="${L('Remove', 'Quitar')}">×</button></div>`).join('')}</div>` : ''}
@@ -189,8 +189,19 @@ export function settingsModal(initialTab) {
         const fv = st.favs.find((x) => x.id === inp.closest('[data-fv]').dataset.fv);
         if (!fv) return;
         Store.checkpoint();
-        if (inp.dataset.fve === 'amt') { if (+inp.value > 0) fv.amt = r2(inp.value); }
-        else fv.note = inp.value.trim();
+        const fld = inp.dataset.fve;
+        if (fld === 'amt') { if (+inp.value > 0) fv.amt = r2(inp.value); }
+        else if (fld === 'recurFreq') {
+          fv.recurFreq = inp.value === 'none' ? undefined : inp.value;
+          if (fv.recurFreq === 'monthly' && !(+fv.recurDay >= 1 && +fv.recurDay <= 31)) fv.recurDay = 1;
+          if (fv.recurFreq === 'weekly' && !(+fv.recurDay >= 0 && +fv.recurDay <= 6)) fv.recurDay = 1;
+          if (!fv.recurFreq) delete fv.recurDay;
+          Store.commit();
+          draw(d);
+          return;
+        } else if (fld === 'recurDay') {
+          fv.recurDay = Math.round(+inp.value);
+        } else fv.note = inp.value.trim();
         Store.commit();
       }));
       d.querySelectorAll('[data-rmfv]').forEach((b) => (b.onclick = () => { Store.checkpoint(); st.favs = st.favs.filter((x) => x.id !== b.dataset.rmfv); Store.commit(); draw(d); }));

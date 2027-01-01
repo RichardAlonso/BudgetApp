@@ -1,8 +1,10 @@
-/* Settings → Account & sync: sign-in details (username, password), see sync status, share the budget with a partner */
+/* Settings → Account & sync: sign-in details (username, password), household rename, E2EE, sync status, partner sharing */
 import { esc, L, lDate } from '../i18n.js';
 import {
-  Cloud, deleteCloudData, getMyUsername, joinPartner, leaveShared, rotateInviteCode, setMyUsername, setNewPassword, signOutCloud, syncNow,
+  Cloud, deleteCloudData, disableE2EE, enableE2EE, getMyUsername, joinPartner, leaveShared,
+  renameHousehold, rotateInviteCode, setMyUsername, setNewPassword, signOutCloud, syncNow, unlockE2EE,
 } from '../sync.js';
+import { supportsCrypto } from '../crypto.js';
 import { Store } from '../storage.js';
 import { closeModal, confirmDialog } from './modal.js';
 import { openAuth } from './auth.js';
@@ -37,10 +39,45 @@ function signInBox() {
     </div>`;
 }
 
+function e2eeBox() {
+  if (!Cloud.household || !supportsCrypto()) return '';
+  if (Cloud.e2eeLocked) {
+    return `<div class="savebox" style="margin-top:12px">
+      <h3 class="seth" style="margin-top:0">🔐 ${L('Unlock encrypted budget', 'Desbloquear presupuesto cifrado')}</h3>
+      <p class="mute" style="margin:0 0 8px;font-size:13.5px">${L('Your household uses zero-knowledge encryption. Enter the shared passphrase to decrypt your synced budget on this device.', 'Tu hogar usa cifrado de conocimiento cero. Escribe la contraseña compartida para descifrar tu presupuesto en este dispositivo.')}</p>
+      <form id="cfE2Unlock" class="cs-form" novalidate>
+        <input id="cE2Pass" type="password" autocomplete="off" placeholder="${L('Household passphrase', 'Contraseña del hogar')}">
+        <button class="btn primary" id="cE2UnlockBtn"${ui.busy ? ' disabled' : ''}>${L('Unlock', 'Desbloquear')}</button>
+      </form>
+    </div>`;
+  }
+  return `<h3 class="seth">🔐 ${L('Zero-knowledge encryption (E2EE)', 'Cifrado de conocimiento cero (E2EE)')}</h3>
+    <div class="cloud-signin">
+      <div class="cs-row">
+        <span>${L('Cloud encryption', 'Cifrado en la nube')}</span>
+        <b>${Cloud.e2ee ? `<span class="ok">AES-256-GCM</span>` : `<span class="mute">${L('Off', 'Desactivado')}</span>`}</b>
+        ${Cloud.e2ee
+          ? `<button type="button" class="btn small ghost" id="cE2Off"${ui.busy ? ' disabled' : ''}>${L('Turn off', 'Desactivar')}</button>`
+          : ui.edit === 'e2ee' ? '' : `<button type="button" class="btn small" id="cE2On">${L('Turn on', 'Activar')}</button>`}
+      </div>
+      ${Cloud.e2ee
+        ? `<p class="mute" style="margin:6px 0 0;font-size:13px">${L('Budget data and synced receipts are encrypted on your device before upload. Share the same passphrase with your partner to unlock on their device.', 'Tus datos y recibos se cifran en tu dispositivo antes de subirlos. Comparte la misma contraseña con tu pareja para desbloquearlo en su dispositivo.')}</p>`
+        : ui.edit === 'e2ee' ? `<form id="cfE2On" class="cs-form" novalidate>
+          <input id="cE2New" type="password" autocomplete="new-password" placeholder="${L('Household passphrase (min 4 chars)', 'Contraseña del hogar (mín. 4 car.)')}">
+          <input id="cE2Conf" type="password" autocomplete="new-password" placeholder="${L('Confirm passphrase', 'Confirmar contraseña')}">
+          <button class="btn primary" id="cE2Save"${ui.busy ? ' disabled' : ''}>${L('Encrypt now', 'Cifrar ahora')}</button>
+          <button type="button" class="btn ghost" data-cancel>${L('Cancel', 'Cancelar')}</button>
+          <small class="mute">${L('Remember this passphrase — it is never sent to the server and cannot be recovered if lost.', 'Recuerda esta contraseña: nunca se envía al servidor y no se puede recuperar si la pierdes.')}</small>
+        </form>`
+        : `<p class="mute" style="margin:6px 0 0;font-size:13px">${L('Optional: encrypt all synced months and cloud receipts on your device with AES-256 before uploading.', 'Opcional: cifra todos los meses y recibos en tu dispositivo con AES-256 antes de subirlos.')}</p>`}
+    </div>`;
+}
+
 export function cloudStatusText() {
   switch (Cloud.status) {
     case 'connecting': return L('Connecting…', 'Conectando…');
     case 'syncing': return L('Syncing…', 'Sincronizando…');
+    case 'locked': return L('Encrypted · enter passphrase to sync', 'Cifrado · escribe la contraseña para sincronizar');
     case 'synced': return Cloud.lastSyncAt ? L('Synced · {time}', 'Sincronizado · {time}', { time: new Date(Cloud.lastSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) }) : L('Synced', 'Sincronizado');
     case 'offline': return L('Offline · changes will sync when you reconnect', 'Sin conexión · los cambios se sincronizarán al reconectar');
     case 'error': return L('Sync problem: {msg}', 'Problema de sincronización: {msg}', { msg: Cloud.error });
@@ -69,9 +106,18 @@ export function cloudTabBody() {
   const h = Cloud.household;
   return `<div class="cloud">
     <div class="cloud-status" data-s="${esc(Cloud.status)}"><span class="dot" aria-hidden="true"></span><span role="status">${esc(cloudStatusText())}</span><span class="sp"></span><button type="button" class="btn small" id="cSync">${L('Sync now', 'Sincronizar')}</button></div>
+    ${e2eeBox()}
     ${signInBox()}
 
     <h3 class="seth">👫 ${shared ? L('Shared budget', 'Presupuesto compartido') : L('Share with a partner', 'Comparte con tu pareja')}</h3>
+    ${h ? `<div class="cloud-signin" style="margin-bottom:10px">
+      <div class="cs-row"><span>${L('Budget name', 'Nombre del presupuesto')}</span><b>${esc(h.name || L('Our budget', 'Nuestro presupuesto'))}</b>${Cloud.role === 'owner' && ui.edit !== 'hname' ? `<button type="button" class="btn small" id="cHNameEdit">${L('Rename', 'Renombrar')}</button>` : ''}</div>
+      ${ui.edit === 'hname' ? `<form id="cfHName" class="cs-form" novalidate>
+        <label class="sr" for="cHName">${L('Budget name', 'Nombre del presupuesto')}</label>
+        <input id="cHName" maxlength="60" value="${esc(h.name || '')}" placeholder="${L('Our budget', 'Nuestro presupuesto')}">
+        <button class="btn primary" id="cHNameSave"${ui.busy ? ' disabled' : ''}>${L('Save', 'Guardar')}</button><button type="button" class="btn ghost" data-cancel>${L('Cancel', 'Cancelar')}</button>
+      </form>` : ''}
+    </div>` : ''}
     ${h ? `<ul class="cloud-members">${Cloud.members.map((m) => `<li><span class="av" aria-hidden="true">${esc((m.display_name || '?').slice(0, 1).toUpperCase())}</span><b>${esc(m.display_name || L('No name yet', 'Sin nombre aún'))}</b>${m.user_id === me ? ` <span class="mute">(${L('you', 'tú')})</span>` : ''}${m.role === 'owner' ? ` <span class="badge">${L('Owner', 'Propietario')}</span>` : ''}<span class="mute" style="margin-inline-start:auto;font-size:13px">${L('since {date}', 'desde {date}', { date: lDate(m.joined_at) })}</span></li>`).join('')}</ul>` : ''}
     ${h ? `<div class="savebox">
       <p style="margin:0 0 6px">${L('Give your partner this code. They sign in on their phone, open Settings → Account & sync, and enter it under “Join a shared budget”.', 'Dale este código a tu pareja. Que inicie sesión en su móvil, abra Ajustes → Cuenta y sincronización y lo escriba en “Unirse a un presupuesto compartido”.')}</p>
@@ -121,7 +167,36 @@ export function wireCloudTab(d, redraw) {
   const editor = (which, focus) => () => { ui.edit = which; ui.err = ''; ui.msg = ''; redraw(); setTimeout(() => d.querySelector(focus)?.focus(), 30); };
   q('#cUEdit')?.addEventListener('click', editor('user', '#cUser'));
   q('#cPEdit')?.addEventListener('click', editor('pw', '#cPw'));
+  q('#cHNameEdit')?.addEventListener('click', editor('hname', '#cHName'));
+  q('#cE2On')?.addEventListener('click', editor('e2ee', '#cE2New'));
   d.querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = () => { ui.edit = ''; ui.err = ''; redraw(); }));
+  q('#cfHName')?.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const name = q('#cHName').value.trim();
+    if (!name) { ui.err = L('Enter a name for your shared budget.', 'Escribe un nombre para tu presupuesto compartido.'); redraw(); return; }
+    run(async () => { await renameHousehold(name); ui.edit = ''; }, L('Budget renamed.', 'Presupuesto renombrado.'));
+  });
+  q('#cfE2On')?.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const p1 = q('#cE2New').value;
+    const p2 = q('#cE2Conf').value;
+    if (p1.length < 4) { ui.err = L('Use at least 4 characters for the password.', 'Usa al menos 4 caracteres para la contraseña.'); redraw(); return; }
+    if (p1 !== p2) { ui.err = L('The two passwords don’t match.', 'Las dos contraseñas no coinciden.'); redraw(); return; }
+    run(async () => { await enableE2EE(p1); ui.edit = ''; }, L('Zero-knowledge encryption enabled.', 'Cifrado de conocimiento cero activado.'));
+  });
+  q('#cfE2Unlock')?.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const pass = q('#cE2Pass').value;
+    if (!pass) { ui.err = L('Enter your household passphrase.', 'Escribe la contraseña de tu hogar.'); redraw(); return; }
+    run(() => unlockE2EE(pass), L('Encrypted budget unlocked and synced.', 'Presupuesto cifrado desbloqueado y sincronizado.'));
+  });
+  q('#cE2Off')?.addEventListener('click', () => confirmDialog({
+    title: L('Turn off zero-knowledge encryption?', '¿Desactivar el cifrado de conocimiento cero?'),
+    message: L('Your budget stays protected by account sign-in, and cloud long-term trends will work again.', 'Tu presupuesto seguirá protegido con tu cuenta y volverán a funcionar las tendencias en la nube.'),
+    danger: false,
+    confirmLabel: L('Turn off', 'Desactivar'),
+    onConfirm: () => run(() => disableE2EE(), L('Encryption turned off.', 'Cifrado desactivado.')),
+  }));
   q('#cfUser')?.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const v = q('#cUser').value.trim().toLowerCase().replace(/^@/, '');

@@ -12,7 +12,7 @@ import { Store } from "../storage.js";
 import { parseVoiceExpense, startVoiceCapture, supportsVoice } from "../voice.js";
 import { closeModal, openModal } from "./modal.js";
 import {
-  addDaily, catChips, clearDraft, delDaily, favRow, limitMsg, linkText, loadDraft, parseAmountField, saveDraft, useFav, wireMathInput,
+  addDaily, adjustAccountBalance, catChips, clearDraft, delDaily, favRow, limitMsg, linkText, loadDraft, parseAmountField, saveDraft, useFav, wireMathInput,
 } from "./forms-shared.js";
 
 /* ---------- Daily Expense modal (inline math, split, shared receipt, draft auto-save, voice, URL/share prefill) ---------- */
@@ -103,6 +103,12 @@ export function dailyModal(id, date, prefill = null) {
         <label>${L('Date', 'Fecha')}<input type="date" name="date" value="${esc(it.date)}"></label>
         <label>${L('Note', 'Nota')} <span class="hint">${L('optional', 'opcional')}</span><input name="note" maxlength="60" list="dmMerch" autocomplete="off" value="${esc(it.note)}" placeholder="${L('e.g. Lunch with Ana', 'p. ej. Comida con Ana')}"></label>
       </div>
+      ${(S.settings.accounts || []).length ? `<div class="two" style="align-items:end">
+        <label>${L('Account / Card', 'Cuenta / Tarjeta')} <span class="hint">${L('optional', 'opcional')}</span>
+          <select name="acc"><option value="">${L('None', 'Ninguna')}</option>${S.settings.accounts.map((a) => `<option value="${esc(a.id)}"${it.acc === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+        </label>
+        ${f ? '<span></span>' : `<label class="check" style="margin-bottom:8px"><input type="checkbox" name="accBal" checked> ${L('Update account balance', 'Actualizar saldo de cuenta')}</label>`}
+      </div>` : ''}
       ${merchList}
       ${rcField()}
       <p id="derr" class="bad" hidden></p>
@@ -386,13 +392,17 @@ export function dailyModal(id, date, prefill = null) {
           const nk = dt.slice(0, 7);
           Store.checkpoint();
           if (f) S.months[f.k].daily = S.months[f.k].daily.filter((x) => x !== f.x);
+          const accId = fmEl.acc ? fmEl.acc.value : '';
+          const updBal = !f && accId && fmEl.accBal?.checked;
           const target = ensureMonth(S, nk).daily;
           for (const sp of validSplits) {
             const note = [baseNote, sp.note].filter(Boolean).join(' · ');
             const entry = { id: uid(), date: dt, amt: sp.amt, cat: sp.cat, note, splitGroup: groupId };
+            if (accId) entry.acc = accId;
             if (rcs.length) entry.rc = [...rcs];
             target.push(entry);
           }
+          if (updBal) adjustAccountBalance(S, accId, sum, nk);
           S.settings.lastCat = validSplits[0].cat;
           clearDraft();
           Store.commit();
@@ -412,10 +422,12 @@ export function dailyModal(id, date, prefill = null) {
         const amt = parseAmountField(fmEl.amt.value);
         if (!(amt > 0)) return err(L('Enter a valid amount (e.g. 12.50 or 35/2).', 'Escribe un monto válido (p. ej. 12.50 o 35/2).'));
         const finalNote = applyFxMeta(fmEl.note.value.trim());
+        const accId = fmEl.acc ? fmEl.acc.value : '';
         if (f) {
           Store.checkpoint();
           const nk = dt.slice(0, 7);
           Object.assign(f.x, { amt: r2(amt), cat, note: finalNote, date: dt });
+          if (accId) f.x.acc = accId; else delete f.x.acc;
           if (refundOn) f.x.refund = true; else delete f.x.refund;
           if (rcs.length) f.x.rc = [...rcs]; else delete f.x.rc;
           if (nk !== f.k) {
@@ -429,7 +441,7 @@ export function dailyModal(id, date, prefill = null) {
           return;
         }
         clearDraft();
-        addDaily(dt, amt, cat, finalNote, rcs, refundOn);
+        addDaily(dt, amt, cat, finalNote, rcs, refundOn, { acc: accId || null, updateBal: !!(accId && fmEl.accBal?.checked) });
         if (more) {
           fmEl.amt.value = ''; fmEl.note.value = ''; fxAmtEl.value = ''; d.querySelector('#dmath').hidden = true;
           rcs.length = 0; rcDraw();
