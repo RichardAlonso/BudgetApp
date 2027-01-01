@@ -5,7 +5,7 @@ import {
   kLabel, L, moN, plural, pluralWord, r2, sDate, tc,
 } from '../i18n.js';
 import {
-  catColor, dailyStatus, daysSinceLastDaily, dcName, dcOf, debtStart, extraChecks, goalProgress, hasData,
+  catColor, dailyStatus, daysSinceLastDaily, dcName, dcOf, debtStart, envelopeCarry, extraChecks, goalProgress, hasData,
   isOccurrencePaid, limitAlerts, loggingStreak, monthPace, netWorthSummary, pcName, planned, safeToSpend, savingsGoals, totals, weeklyRecap,
 } from '../math.js';
 import { Store } from '../storage.js';
@@ -355,16 +355,24 @@ export function vHome() {
 
   const pace = monthPace(cur);
   const paceTitle = pace ? L('Month pace: day {d} of {n} ({pct}%)', 'Ritmo del mes: día {d} de {n} ({pct}%)', { d: pace.day, n: pace.totalDays, pct: pace.pct }) : '';
-  const cats = Object.entries(T.byCat).filter(([, v]) => v.plan > 0 || v.act > 0);
-  const mx = Math.max(1, ...cats.map(([, v]) => Math.max(v.plan, v.act)));
+  const carryByCat = {};
+  for (const it of T.its) {
+    if (it.virtual || !it.e.rollover) continue;
+    const c = envelopeCarry(S, it.e, cur, Store.memo);
+    if (c > 0) carryByCat[it.e.cat] = r2((carryByCat[it.e.cat] || 0) + c);
+  }
+  const cats = Object.entries(T.byCat).filter(([c, v]) => v.plan > 0 || v.act > 0 || (carryByCat[c] || 0) > 0);
+  const mx = Math.max(1, ...cats.map(([c, v]) => Math.max(r2(v.plan + (carryByCat[c] || 0)), v.act)));
   const pva = cats.map(([c, v]) => {
-    const over = v.act > v.plan + 0.004;
-    const planW = Math.max(0, (v.plan / mx) * 100);
+    const carry = carryByCat[c] || 0;
+    const avail = r2(v.plan + carry);
+    const over = v.act > avail + 0.004;
+    const planW = Math.max(0, (avail / mx) * 100);
     const actW = Math.max(0, (v.act / mx) * 100);
-    const paceMark = pace && v.plan > 0 && planW >= 6
+    const paceMark = pace && avail > 0 && planW >= 6
       ? `<em class="pace-mark" style="left:${(planW * pace.pct) / 100}%" title="${esc(paceTitle)}" aria-hidden="true"></em>`
       : '';
-    return `<div class="brow"><span>${esc(tc(c))}</span><div class="track" role="img" aria-label="${esc(tc(c))}: ${fm(v.act)} / ${fm(v.plan)}"><i class="plan" style="width:${planW}%;background:${catColor(S, c)}"></i><i style="width:${actW}%;background:${over ? 'var(--bad)' : catColor(S, c)}"></i>${paceMark}</div><small>${fm(v.act)} ${L('of', 'de')} ${fm(v.plan)}${over ? ` · <span class="bad">${L('over', 'de más')}</span>` : ''}</small></div>`;
+    return `<div class="brow"><span>${esc(tc(c))}</span><div class="track" role="img" aria-label="${esc(tc(c))}: ${fm(v.act)} / ${fm(avail)}"><i class="plan" style="width:${planW}%;background:${catColor(S, c)}"></i><i style="width:${actW}%;background:${over ? 'var(--bad)' : catColor(S, c)}"></i>${paceMark}</div><small>${fm(v.act)} ${L('of', 'de')} ${fm(avail)}${carry > 0 ? ` <span class="mute">(+${fm(carry)} 🔄)</span>` : ''}${over ? ` · <span class="bad">${L('over', 'de más')}</span>` : ''}</small></div>`;
   }).join('');
 
   const pcRows = T.pcs.filter((p) => p.amount > 0).map((p) => {

@@ -22,9 +22,10 @@ export function mergeMonth(localM, incM, stats = { dailyAdded: 0, expensesAdded:
   const incNewer = (+incM._t || 0) > (+localM._t || 0);
   out._t = Math.max(+localM._t || 0, +incM._t || 0, Date.now());
 
-  // 1. Merge daily expenses non-destructively (union by id + near-duplicate signature guard)
+  // 1. Merge daily expenses non-destructively (union by id + FITID + near-duplicate signature guard)
   out.daily = Array.isArray(out.daily) ? out.daily : [];
   const dailyIds = new Set(out.daily.map((x) => x.id));
+  const dailyFitids = new Set(out.daily.map((x) => x.fitid).filter(Boolean));
   const dailySigs = new Set(out.daily.map(dailySig));
   for (const x of incM.daily || []) {
     if (!x) continue;
@@ -35,10 +36,12 @@ export function mergeMonth(localM, incM, stats = { dailyAdded: 0, expensesAdded:
       }
       continue;
     }
+    if (x.fitid && dailyFitids.has(x.fitid)) continue;
     const sig = dailySig(x);
     if (dailySigs.has(sig)) continue;
     out.daily.push(clone(x));
     dailyIds.add(x.id);
+    if (x.fitid) dailyFitids.add(x.fitid);
     dailySigs.add(sig);
     stats.dailyAdded++;
   }
@@ -178,6 +181,20 @@ export function mergeStates(localState, incomingState) {
     }
   }
 
+  // Merge merchant auto-category rules (dedupe by lowercased match)
+  merged.settings.merchantRules = Array.isArray(merged.settings.merchantRules) ? merged.settings.merchantRules : [];
+  const seenMatches = new Set(merged.settings.merchantRules.map((r) => String(r?.match || '').trim().toLowerCase()));
+  for (const r of incSt.merchantRules || []) {
+    const key = String(r?.match || '').trim().toLowerCase();
+    if (key && r.cat && !seenMatches.has(key)) {
+      merged.settings.merchantRules.push(clone(r));
+      seenMatches.add(key);
+    }
+  }
+
+  // Merge remembered FX rates (keep local overrides, fill missing currencies from incoming)
+  merged.settings.fxRates = { ...(incSt.fxRates || {}), ...(merged.settings.fxRates || {}) };
+
   // Merge netWorthHistory
   merged.settings.netWorthHistory = merged.settings.netWorthHistory || {};
   for (const [k, snap] of Object.entries(incSt.netWorthHistory || {})) {
@@ -186,6 +203,9 @@ export function mergeStates(localState, incomingState) {
       merged.settings.netWorthHistory[k] = clone(snap);
     }
   }
+
+  // Never overwrite this device's local PIN lock from an incoming backup
+  merged.settings.pinLock = localState?.settings?.pinLock ? clone(localState.settings.pinLock) : null;
 
   merged.example = false;
   merged._t = Date.now();

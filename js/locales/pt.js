@@ -1390,4 +1390,7 @@ export const PT = {
   "Username saved. You can sign in with @{u}.": "Usuário salvo. Você pode entrar com @{u}.",
   "Username removed.": "Usuário removido.",
   "Password saved. Use it to sign in on any device.": "Senha salva. Use-a para entrar em qualquer dispositivo.",
+  "Local device lock only. Clearing browser site data removes it.": "Bloqueio apenas neste dispositivo. Limpar os dados do site no navegador remove o bloqueio.",
+  "Too many attempts. Wait {s}s and try again.": "Muitas tentativas. Aguarde {s}s e tente novamente.",
+  "Incorrect PIN. Wait {s}s before trying again.": "PIN incorreto. Aguarde {s}s antes de tentar novamente.",
 };

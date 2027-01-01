@@ -1390,4 +1390,7 @@ export const RU = {
   "Username saved. You can sign in with @{u}.": "Имя сохранено. Можно входить как @{u}.",
   "Username removed.": "Имя пользователя удалено.",
   "Password saved. Use it to sign in on any device.": "Пароль сохранён. Используйте его для входа на любом устройстве.",
+  "Local device lock only. Clearing browser site data removes it.": "Блокировка только на этом устройстве. Очистка данных сайта в браузере снимает её.",
+  "Too many attempts. Wait {s}s and try again.": "Слишком много попыток. Подождите {s} с и попробуйте снова.",
+  "Incorrect PIN. Wait {s}s before trying again.": "Неверный PIN-код. Подождите {s} с перед следующей попыткой.",
 };

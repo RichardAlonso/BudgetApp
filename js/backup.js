@@ -59,10 +59,16 @@ function lastT(d) {
   return t;
 }
 
+export function sanitizeBackupState(state) {
+  const data = JSON.parse(JSON.stringify(state));
+  delete data.tomb;
+  if (data.settings && typeof data.settings === 'object') delete data.settings.pinLock;
+  return data;
+}
+
 async function buildPayload(withRc = true) {
   const S = Store.S;
-  const data = JSON.parse(JSON.stringify(S));
-  delete data.tomb;
+  const data = sanitizeBackupState(S);
   const out = { app: 'monthly-budget-planner', v: 3, t: lastT(S) || Date.now(), savedAt: Date.now(), data, receipts: {} };
   if (withRc) {
     for (const id of rcIdsIn(S)) {
@@ -206,9 +212,11 @@ function showOpenBackupChoice(p, defaultMode) {
         await putReceipts(p.receipts);
         Store.checkpoint();
         const tomb = Store.S.tomb;
+        const localPin = Store.S.settings.pinLock || null;
         if (mode === 'merge') {
           const { merged, stats } = mergeStates(Store.S, p.data);
           Store.S = normalizeState(merged);
+          Store.S.settings.pinLock = localPin;
           if (tomb) Store.S.tomb = tomb;
           closeModal();
           Store.commit();
@@ -221,7 +229,8 @@ function showOpenBackupChoice(p, defaultMode) {
             true
           );
         } else {
-          Store.S = normalizeState(JSON.parse(JSON.stringify(p.data)));
+          Store.S = normalizeState(sanitizeBackupState(p.data));
+          Store.S.settings.pinLock = localPin;
           if (tomb) Store.S.tomb = tomb;
           setLocale(Store.S.settings);
           closeModal();
@@ -504,6 +513,14 @@ function importChoice(data) {
         for (const f of data.favs) {
           if (!Store.S.settings.favs.some((v) => v.cat === f.cat && v.amt === f.amt && v.note === f.note)) Store.S.settings.favs.push(f);
         }
+        Store.S.settings.merchantRules = Store.S.settings.merchantRules || [];
+        for (const r of data.merchantRules || []) {
+          const low = r.match.toLowerCase();
+          if (!Store.S.settings.merchantRules.some((x) => x.match.toLowerCase() === low)) {
+            Store.S.settings.merchantRules.push(r);
+          }
+        }
+        Store.S.settings.fxRates = { ...(Store.S.settings.fxRates || {}), ...(data.fxRates || {}) };
         if ('rollover' in data.settings) Store.S.settings.rollover = data.settings.rollover === 'true';
         if (data.settings.daily_line) Store.S.settings.dailyLine = data.settings.daily_line;
         Store.S.example = false;

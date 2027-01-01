@@ -8,6 +8,7 @@ export const COLS = [
   'term_months', 'recurring', 'actual', 'paid', 'goal_target', 'goal_saved', 'goal_saved_month',
   'pay_from_last_month', 'debt_balance', 'debt_apr', 'debt_balance_month', 'fund_balance',
   'fund_balance_month', 'also_categories', 'start_balance', 'spend_date', 'paycheck', 'value', 'notes',
+  'envelope_rollover', 'fitid',
 ];
 
 const cell = (v, text) => {
@@ -33,6 +34,10 @@ export function toCSV(S, keys) {
     amount: dc.limit ?? '',
   }));
   S.settings.favs.forEach((f) => row({ record: 'favorite', id: f.cat, value: f.amt, notes: f.note }));
+  (S.settings.merchantRules || []).forEach((r) => row({ record: 'merchant_rule', id: r.cat, name: r.match }));
+  for (const [code, rate] of Object.entries(S.settings.fxRates || {})) {
+    if (rate > 0) row({ record: 'fx_rate', id: code, value: rate });
+  }
 
   for (const k of keys) {
     const m = S.months[k];
@@ -52,12 +57,14 @@ export function toCSV(S, keys) {
       debt_balance: e.debtBal ?? '', debt_apr: e.debtApr ?? '', debt_balance_month: e.debtAsOf ?? '',
       fund_balance: e.fundBal ?? '', fund_balance_month: e.fundAsOf ?? '',
       also_categories: (e.tags || []).join(' | '), notes: e.notes,
+      envelope_rollover: e.rollover ? 'true' : '',
     }));
     m.expenses.forEach((e) => (e.log || []).forEach((x) => row({
       record: 'spend', month: k, id: e.sid, spend_date: x.date, value: signedAmt(x), notes: x.note,
     })));
     (m.daily || []).forEach((x) => row({
       record: 'daily', month: k, id: x.cat, name: dcName(dcOf(S, x.cat), lang), spend_date: x.date, value: signedAmt(x), notes: x.note,
+      fitid: x.fitid || '',
     }));
     if (m.startBal != null) row({ record: 'start_balance', month: k, start_balance: m.startBal });
     for (const key in m.over) row({ record: 'paycheck_override', month: k, paycheck: key, value: m.over[key] });
@@ -192,7 +199,7 @@ export function fromCSV(text, { lang = 'en' } = {}) {
   };
   const bool = (v) => /^(true|yes|y|1|sí|si)$/i.test(v);
 
-  const out = { months: {}, categories: [], settings: {}, dcats: [], favs: [] };
+  const out = { months: {}, categories: [], settings: {}, dcats: [], favs: [], merchantRules: [], fxRates: {} };
   let n = 0;
 
   for (const r of body) {
@@ -200,6 +207,18 @@ export function fromCSV(text, { lang = 'en' } = {}) {
     if (rec === 'setting') { out.settings[g(r, 'name')] = g(r, 'value'); continue; }
     if (rec === 'category') { const c = txt(g(r, 'name')); if (c && !out.categories.includes(c)) out.categories.push(c); continue; }
     if (rec === 'favorite') { const v = num(g(r, 'value')); if (v > 0) out.favs.push({ id: uid(), cat: g(r, 'id') || 'other', amt: v, note: txt(g(r, 'notes')) }); continue; }
+    if (rec === 'merchant_rule') {
+      const match = txt(g(r, 'name')).slice(0, 60);
+      const cat = g(r, 'id');
+      if (match && cat) out.merchantRules.push({ id: 'r' + uid(), match, cat });
+      continue;
+    }
+    if (rec === 'fx_rate') {
+      const code = g(r, 'id').toUpperCase();
+      const rate = num(g(r, 'value'));
+      if (code && rate > 0) out.fxRates[code] = rate;
+      continue;
+    }
     if (rec === 'daily_category') {
       const id = g(r, 'id');
       if (id) {
@@ -252,6 +271,7 @@ export function fromCSV(text, { lang = 'en' } = {}) {
         goalSaved: gs,
         goalAsOf: normMonth(g(r, 'goal_saved_month'), dmy) || null,
         ahead: bool(g(r, 'pay_from_last_month')),
+        rollover: bool(g(r, 'envelope_rollover')),
         debtBal: num(g(r, 'debt_balance')),
         debtApr: num(g(r, 'debt_apr')),
         debtAsOf: normMonth(g(r, 'debt_balance_month'), dmy) || (num(g(r, 'debt_balance')) != null ? mo : null),
@@ -278,6 +298,8 @@ export function fromCSV(text, { lang = 'en' } = {}) {
       if (v != null && d) {
         const entry = { id: uid(), date: d, amt: r2(Math.abs(v)), cat: g(r, 'id') || 'other', note: txt(g(r, 'notes')) };
         if (v < 0) entry.refund = true;
+        const fid = g(r, 'fitid');
+        if (fid) entry.fitid = fid;
         m.daily.push(entry);
         n++;
       }

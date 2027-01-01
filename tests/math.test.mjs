@@ -10,6 +10,7 @@ import {
 import { decryptBackup, encryptBackup, hashPin, isEncryptedBackup, verifyPin } from '../js/crypto.js';
 import { detectDelimiter, fromCSV, guessDailyCategory, isPlannerCSV, normDate, parseBankCSV, toCSV } from '../js/csv.js';
 import { isOFX, isQIF, parseOFX, parseQIF } from '../js/ofx.js';
+import { sanitizeBackupState } from '../js/backup.js';
 import { buildBillsICS } from '../js/ics.js';
 import { buildFeedbackPayload, flushFeedbackQueue, submitFeedback } from '../js/feedback.js';
 import { mergeStates } from '../js/merge.js';
@@ -778,6 +779,74 @@ test('v3.5 Store undo() and redo() maintain multi-step history and clear redo on
     Store.redoStack = prevRedo;
   }
 });
+
+test('hardening: sanitizeBackupState() strips device-local pinLock & tomb; mergeStates() merges merchantRules, fxRates, FITIDs and preserves local pinLock', () => {
+  const local = normalizeState(baseState());
+  local.tomb = { '2026-01': 123 };
+  local.settings.pinLock = { salt: 'LOCAL_SALT', hash: 'LOCAL_HASH', iter: 150000, autoLock: true };
+  local.settings.merchantRules = [{ id: 'r1', match: 'uber', cat: 'transport' }];
+  local.settings.fxRates = { EUR: 1.09 };
+  local.months['2026-05'] = {
+    ...blankMonth(),
+    daily: [{ id: 'd1', date: '2026-05-03', amt: 18, cat: 'eating', note: 'Lunch', fitid: 'BANK-999' }],
+  };
+
+  const sanitized = sanitizeBackupState(local);
+  assert.equal(sanitized.tomb, undefined);
+  assert.equal(sanitized.settings.pinLock, undefined);
+  assert.equal(local.settings.pinLock.hash, 'LOCAL_HASH', 'Original state untouched');
+
+  const incoming = normalizeState(baseState());
+  incoming.settings.pinLock = { salt: 'FOREIGN_SALT', hash: 'FOREIGN_HASH', iter: 150000, autoLock: true };
+  incoming.settings.merchantRules = [
+    { id: 'r2', match: 'UBER', cat: 'other' }, // duplicate match (case-insensitive) -> keep local
+    { id: 'r3', match: 'trader joe', cat: 'groceries' }, // new rule -> merge
+  ];
+  incoming.settings.fxRates = { EUR: 1.25, GBP: 1.27 };
+  incoming.months['2026-05'] = {
+    ...blankMonth(),
+    daily: [
+      { id: 'd_dup', date: '2026-05-03', amt: 18, cat: 'eating', note: 'Different note same FITID', fitid: 'BANK-999' },
+      { id: 'd_new', date: '2026-05-04', amt: 22, cat: 'groceries', note: 'Trader Joe', fitid: 'BANK-1000' },
+    ],
+  };
+
+  const { merged, stats } = mergeStates(local, incoming);
+  assert.equal(merged.settings.pinLock.hash, 'LOCAL_HASH', 'Local PIN lock is preserved');
+  assert.equal(merged.settings.merchantRules.length, 2);
+  assert.equal(merged.settings.merchantRules[0].cat, 'transport');
+  assert.equal(merged.settings.merchantRules[1].match, 'trader joe');
+  assert.equal(merged.settings.fxRates.EUR, 1.09, 'Local FX rate kept');
+  assert.equal(merged.settings.fxRates.GBP, 1.27, 'Incoming FX rate added');
+  assert.equal(stats.dailyAdded, 1, 'FITID duplicate skipped, new FITID added');
+  assert.equal(merged.months['2026-05'].daily.length, 2);
+});
+
+test('hardening: CSV round-trips per-line envelope rollover, daily fitid, merchantRules, and fxRates', () => {
+  const S = normalizeState(baseState());
+  S.settings.merchantRules = [{ id: 'r1', match: 'costco', cat: 'groceries' }];
+  S.settings.fxRates = { EUR: 1.08, MXN: 0.058 };
+  S.months['2026-06'] = {
+    ...blankMonth(),
+    expenses: [
+      { sid: 'e1', name: 'Groceries', cat: 'Variable', amount: 450, freq: 'monthly', recurring: true, rollover: true, log: [] },
+    ],
+    daily: [
+      { id: 'd1', date: '2026-06-02', amt: 64.25, cat: 'groceries', note: 'Costco run', fitid: 'OFX-42' },
+    ],
+  };
+
+  const csv = toCSV(S, ['2026-06']);
+  const parsed = fromCSV(csv, { lang: 'en' });
+  assert.equal(parsed.months['2026-06'].expenses[0].rollover, true);
+  assert.equal(parsed.months['2026-06'].daily[0].fitid, 'OFX-42');
+  assert.equal(parsed.merchantRules.length, 1);
+  assert.equal(parsed.merchantRules[0].match, 'costco');
+  assert.equal(parsed.merchantRules[0].cat, 'groceries');
+  assert.equal(parsed.fxRates.EUR, 1.08);
+  assert.equal(parsed.fxRates.MXN, 0.058);
+});
+
 
 
 

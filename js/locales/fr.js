@@ -1388,4 +1388,7 @@ export const FR = {
   "Username saved. You can sign in with @{u}.": "Nom d’utilisateur enregistré. Vous pouvez vous connecter avec @{u}.",
   "Username removed.": "Nom d’utilisateur supprimé.",
   "Password saved. Use it to sign in on any device.": "Mot de passe enregistré. Utilisez-le pour vous connecter sur n’importe quel appareil.",
+  "Local device lock only. Clearing browser site data removes it.": "Verrouillage local uniquement. Effacer les données du site dans le navigateur le supprime.",
+  "Too many attempts. Wait {s}s and try again.": "Trop de tentatives. Attendez {s}s et réessayez.",
+  "Incorrect PIN. Wait {s}s before trying again.": "Code PIN incorrect. Attendez {s}s avant de réessayer.",
 };

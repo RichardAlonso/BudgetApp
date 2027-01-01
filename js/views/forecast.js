@@ -1,7 +1,7 @@
 /* Hub 4: Forecast — Sub-tabs: Cash Flow (scrubber + Cash-Gap Rescue) · Debts (Avalanche vs. Snowball) · Accounts & Net Worth */
 import { ACCOUNT_TYPES } from '../constants.js';
 import {
-  addM, cap, dayN, dfmt, dim, ds, esc, fm, fmCompact, getToday, getTodayStr, kLabel, kp, kShort, L, lDate, mName, moN, pluralWord, r2, sDate, wdShort, wk0,
+  addM, cap, dfmt, dim, ds, esc, fm, fmCompact, getToday, getTodayStr, kLabel, kp, kShort, L, lDate, mName, moN, pluralWord, r2, sDate, wdShort, wk0,
 } from '../i18n.js';
 import {
   cashflow, cashGapRescue, catColor, cfStart, debtPlan, debtStart, getMonth, hasData, isOccurrencePaid, monthlyAvg, netWorthSummary, payoff, planned, totals,
