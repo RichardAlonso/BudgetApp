@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  avgActualForExpense, blankMonth, calcStartBalFromToday, cashflow, cashGapRescue, catAvgCompare, catColor, dailyMap,
-  dailyStatus, daysSinceLastDaily, debtPlan, debtStart, emergencyRunway, envelopeCarry, evalAmountExpr, extraChecks,
-  fund, fundStart, goalProgress, logSum, monthPace, needsWantsSplit, netWorthSummary, occ, payoff, planned,
-  safeToSpend, sankeyData, subscriptionRadar, suggestCore, suggestMerchants, totals,
+  accountSpendMap, avgActualForExpense, blankMonth, calcStartBalFromToday, cashflow, cashGapRescue, catAvgCompare, catColor, dailyMap,
+  dailyStatus, daysSinceLastDaily, debtPlan, debtStart, dueRecurringFavs, emergencyRunway, envelopeCarry, evalAmountExpr, extraChecks,
+  fund, fundStart, goalProgress, logSum, monthPace, needsWantsSplit, netWorthSummary, occ, partnerSplit, payoff, planned,
+  safeToSpend, sankeyData, simulateCashflow, subscriptionRadar, suggestCore, suggestMerchants, totals,
 } from '../js/math.js';
 import { decryptBackup, encryptBackup, hashPin, isEncryptedBackup, verifyPin } from '../js/crypto.js';
 import { detectDelimiter, fromCSV, guessDailyCategory, isPlannerCSV, normDate, parseBankCSV, toCSV } from '../js/csv.js';
@@ -885,6 +885,89 @@ test('v4.2 annualSummaryBody(): aggregates multi-month income, spending, savings
   assert.ok(html.includes('Groceries') && html.includes('$250'), 'aggregates daily spending by category');
   assert.ok(!html.includes('$9,999'), 'excludes other years');
 });
+
+test('v4.3 partnerSplit(): calculates 50/50 and custom ratio couples settlement accurately', () => {
+  const S = normalizeState(baseState());
+  S.months['2026-06'] = {
+    ...blankMonth(),
+    daily: [
+      { id: 'd1', date: '2026-06-02', amt: 620, cat: 'groceries', by: 'alice001' },
+      { id: 'd2', date: '2026-06-03', amt: 410, cat: 'eating', by: 'bob00002' },
+      { id: 'd3', date: '2026-06-04', amt: 30, cat: 'groceries', refund: true, by: 'alice001' },
+    ],
+  };
+  // Net: Alice = 590, Bob = 410, Total = 1000
+  const eq = partnerSplit(S, '2026-06', 50, 'alice001');
+  assert.equal(eq.mine, 590);
+  assert.equal(eq.theirs, 410);
+  assert.equal(eq.total, 1000);
+  assert.equal(eq.direction, 'to_me');
+  assert.equal(eq.owed, 90);
+
+  // 60/40 split: Alice target = 600, spent 590 => Alice owes Bob 10
+  const custom = partnerSplit(S, '2026-06', 60, 'alice001');
+  assert.equal(custom.direction, 'to_partner');
+  assert.equal(custom.owed, 10);
+});
+
+test('v4.3 simulateCashflow(): simulates income/expense/one-time scenarios without mutating state', () => {
+  const S = normalizeState(baseState());
+  S.months['2026-05'] = {
+    ...blankMonth(),
+    startBal: 600,
+    incomes: [{ sid: 'i1', name: 'Job', amount: 2000, freq: 'monthly', day1: 1, recurring: true }],
+    expenses: [{ sid: 'e1', name: 'Rent', cat: 'Fixed', amount: 1500, freq: 'monthly', day1: 5, recurring: true, log: [] }],
+  };
+  const beforeJson = JSON.stringify(S);
+  const res = simulateCashflow(S, '2026-05', 600, { incomeDelta: -500, expenseDelta: 200, oneTimeAmt: 500, oneTimeDay: 10 });
+  assert.equal(JSON.stringify(S), beforeJson, 'state must not be mutated');
+  assert.equal(res.hasChange, true);
+  assert.equal(res.base.end, 1100);
+  assert.equal(res.sim.end, -100);
+  assert.equal(res.endDelta, -1200);
+  assert.ok(res.sim.low.v < 0);
+});
+
+test('v4.3 accountSpendMap() & CSV round-trip: tracks monthly spend per account and preserves acc column', () => {
+  const S = normalizeState(baseState());
+  S.settings.accounts = [{ id: 'acc_visa', name: 'Visa', type: 'credit', balance: 400 }];
+  S.months['2026-06'] = {
+    ...blankMonth(),
+    expenses: [{ sid: 'e1', name: 'Phone', cat: 'Fixed', amount: 65, actual: 65, paid: true, freq: 'monthly', acc: 'acc_visa', log: [] }],
+    daily: [
+      { id: 'd1', date: '2026-06-02', amt: 50, cat: 'groceries', note: 'Shop', acc: 'acc_visa' },
+      { id: 'd2', date: '2026-06-03', amt: 10, cat: 'groceries', note: 'Return', refund: true, acc: 'acc_visa' },
+    ],
+  };
+  const map = accountSpendMap(S, '2026-06');
+  assert.equal(map.acc_visa.sum, 105);
+  assert.equal(map.acc_visa.n, 3);
+
+  const csv = toCSV(S, ['2026-06']);
+  const back = fromCSV(csv, { lang: 'en' });
+  assert.equal(back.months['2026-06'].expenses[0].acc, 'acc_visa');
+  assert.equal(back.months['2026-06'].daily[0].acc, 'acc_visa');
+});
+
+test('v4.3 dueRecurringFavs(): surfaces due monthly & weekly recurring favorites and skips logged ones', () => {
+  const S = normalizeState(baseState());
+  S.settings.favs = [
+    { id: 'f_mo', cat: 'transport', amt: 45, note: 'Metro pass', recurFreq: 'monthly', recurDay: 5 },
+    { id: 'f_wk', cat: 'coffee', amt: 6, note: 'Monday latte', recurFreq: 'weekly', recurDay: 1 },
+    { id: 'f_fut', cat: 'fun', amt: 20, note: 'Future', recurFreq: 'monthly', recurDay: 25 },
+  ];
+  S.months['2026-06'] = blankMonth();
+  // June 10, 2026 is a Wednesday -> monthly day 5 (2026-06-05) & most recent Monday (2026-06-08) are due; day 25 is future
+  const now = new Date(2026, 5, 10);
+  const due = dueRecurringFavs(S, '2026-06', now);
+  assert.deepEqual(due.map((d) => [d.fav.id, d.date]), [['f_mo', '2026-06-05'], ['f_wk', '2026-06-08']]);
+
+  // Once logged, it disappears from due list
+  S.months['2026-06'].daily.push({ id: 'd1', date: '2026-06-05', amt: 45, cat: 'transport', note: 'Metro pass', favId: 'f_mo' });
+  const due2 = dueRecurringFavs(S, '2026-06', now);
+  assert.deepEqual(due2.map((d) => d.fav.id), ['f_wk']);
+});
+
 
 
 

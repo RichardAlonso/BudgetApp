@@ -195,3 +195,58 @@ test('first launch picks the device language and currency', async () => {
   assert.deepEqual(guessLocale(st(), ['ja-JP']), { lang: 'en', currency: 'USD' }, 'nothing known: keep defaults');
   assert.deepEqual(guessLocale(st(), ['es']), { lang: 'es', currency: 'USD' }, 'no region: keep currency');
 });
+
+test('v4.3 E2EE: encryptSyncDoc/decryptSyncDoc & encryptBinary/decryptBinary round-trip and reject wrong passphrase', async () => {
+  const {
+    decryptBinary, decryptSyncDoc, deriveSyncKey, encryptBinary, encryptSyncDoc,
+    generateSyncSalt, isEncryptedBinary, isEncryptedDoc,
+  } = await import('../js/crypto.js');
+  const salt = generateSyncSalt();
+  const key = await deriveSyncKey('family-secret-42', salt);
+  const wrongKey = await deriveSyncKey('wrong-pass', salt);
+
+  const doc = { incomes: [{ sid: 'i1', amount: 4200 }], daily: [{ id: 'd1', amt: 14.5 }] };
+  const enc = await encryptSyncDoc(doc, key, salt);
+  assert.equal(isEncryptedDoc(enc), true);
+  assert.equal(JSON.stringify(enc).includes('4200'), false, 'ciphertext hides plaintext amounts');
+  assert.deepEqual(await decryptSyncDoc(enc, key), doc);
+  await assert.rejects(() => decryptSyncDoc(enc, wrongKey), /WRONG_PASSPHRASE/);
+
+  const rawBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5]);
+  const encBin = await encryptBinary(rawBytes, key, salt, 'image/jpeg');
+  assert.equal(isEncryptedBinary(encBin), true);
+  const decBin = await decryptBinary(encBin, key);
+  assert.equal(decBin.mime, 'image/jpeg');
+  assert.deepEqual([...decBin.bytes], [...rawBytes]);
+  await assert.rejects(() => decryptBinary(encBin, wrongKey), /WRONG_PASSPHRASE/);
+});
+
+test('v4.3 diffMonthSnapshots(): detects added/removed/edited bills and daily spending deltas', async () => {
+  const { diffMonthSnapshots } = await import('../js/sync-core.js');
+  const cur = {
+    incomes: [{ sid: 'i1', amount: 3000 }],
+    expenses: [
+      { sid: 'e1', name: 'Rent', amount: 1500, paid: true },
+      { sid: 'e2', name: 'Gym', amount: 40, paid: false },
+    ],
+    daily: [{ id: 'd1', amt: 25 }],
+  };
+  const snap = {
+    incomes: [{ sid: 'i1', amount: 3000 }],
+    expenses: [
+      { sid: 'e1', name: 'Rent', amount: 1400, paid: false },
+      { sid: 'e3', name: 'Internet', amount: 60, paid: true },
+    ],
+    daily: [{ id: 'd1', amt: 25 }, { id: 'd2', amt: 45 }],
+  };
+  const df = diffMonthSnapshots(cur, snap);
+  assert.equal(df.same, false);
+  assert.deepEqual(df.addedExp, ['Internet']);
+  assert.deepEqual(df.removedExp, ['Gym']);
+  assert.equal(df.changedExp.length, 1);
+  assert.equal(df.changedExp[0].name, 'Rent');
+  assert.equal(df.dailyCountDelta, 1);
+  assert.equal(df.dailyAmtDelta, 45);
+  assert.equal(diffMonthSnapshots(cur, cur).same, true);
+});
+

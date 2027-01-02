@@ -140,3 +140,112 @@ export async function verifyPin(pin, pinLock) {
   return diff === 0;
 }
 
+/* ---------- Opt-in zero-knowledge E2EE for cloud sync documents & receipts ---------- */
+export function generateSyncSalt() {
+  if (!supportsCrypto()) throw new Error('Web Crypto is not available in this context.');
+  return bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+export async function deriveSyncKey(passphrase, saltB64, extractable = true) {
+  if (!supportsCrypto()) throw new Error('Web Crypto is not available in this context.');
+  const pass = String(passphrase || '');
+  if (pass.length < 4) throw new Error('Passphrase must be at least 4 characters.');
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(pass),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: b64ToBytes(saltB64), iterations: KDF_ITERATIONS, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    extractable,
+    ['encrypt', 'decrypt']
+  );
+}
+
+export async function exportSyncKey(key) {
+  return crypto.subtle.exportKey('jwk', key);
+}
+
+export async function importSyncKey(jwk) {
+  return crypto.subtle.importKey('jwk', jwk, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+}
+
+export function isEncryptedDoc(obj) {
+  return !!(
+    obj
+    && typeof obj === 'object'
+    && obj.__e2ee === 1
+    && typeof obj.salt === 'string'
+    && typeof obj.iv === 'string'
+    && typeof obj.ct === 'string'
+  );
+}
+
+export async function encryptSyncDoc(data, key, saltB64) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plain = new TextEncoder().encode(JSON.stringify(data));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+  return {
+    __e2ee: 1,
+    alg: 'AES-GCM-256',
+    salt: saltB64,
+    iv: bytesToB64(iv),
+    ct: bytesToB64(ct),
+  };
+}
+
+export async function decryptSyncDoc(envelope, key) {
+  if (!isEncryptedDoc(envelope)) return envelope;
+  let plainBuf;
+  try {
+    plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: b64ToBytes(envelope.iv) },
+      key,
+      b64ToBytes(envelope.ct)
+    );
+  } catch {
+    throw new Error('WRONG_PASSPHRASE');
+  }
+  return JSON.parse(new TextDecoder().decode(plainBuf));
+}
+
+const E2EE_MAGIC = [0x4d, 0x42, 0x50, 0x45]; // "MBPE"
+
+export async function encryptBinary(bytes, key, saltB64, mime = 'application/octet-stream') {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
+  const hdr = new TextEncoder().encode(JSON.stringify({ v: 1, salt: saltB64, iv: bytesToB64(iv), mime }));
+  const out = new Uint8Array(4 + 4 + hdr.length + ct.length);
+  out.set(E2EE_MAGIC, 0);
+  new DataView(out.buffer).setUint32(4, hdr.length, false);
+  out.set(hdr, 8);
+  out.set(ct, 8 + hdr.length);
+  return out;
+}
+
+export function isEncryptedBinary(bytes) {
+  return bytes && bytes.length > 8
+    && bytes[0] === E2EE_MAGIC[0] && bytes[1] === E2EE_MAGIC[1]
+    && bytes[2] === E2EE_MAGIC[2] && bytes[3] === E2EE_MAGIC[3];
+}
+
+export async function decryptBinary(bytes, key) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (!isEncryptedBinary(u8)) return { bytes: u8, mime: null };
+  const hdrLen = new DataView(u8.buffer, u8.byteOffset, u8.byteLength).getUint32(4, false);
+  const hdr = JSON.parse(new TextDecoder().decode(u8.subarray(8, 8 + hdrLen)));
+  const ct = u8.subarray(8 + hdrLen);
+  let plain;
+  try {
+    plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(hdr.iv) }, key, ct));
+  } catch {
+    throw new Error('WRONG_PASSPHRASE');
+  }
+  return { bytes: plain, mime: hdr.mime || null };
+}
+
+

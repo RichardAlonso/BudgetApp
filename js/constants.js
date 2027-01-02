@@ -2,7 +2,7 @@
 
 export const STORAGE_KEY = 'monthly-budget-planner-v1';
 export const DAY = 86400000;
-export const APP_VERSION = '4.2';
+export const APP_VERSION = '4.3';
 
 /* Deployed Google Apps Script Web App URL for saving user feedback into Google Sheets (see scripts/google-sheet-feedback.gs) */
 export const FEEDBACK_ENDPOINT = 'https://script.google.com/macros/s/AKfycbz_q7c9L0V3HJ4TNzgJrpOZIeVdKJHlhAkyxKk62sy3Is-elOIsMDnb-eJylwAw1l4oqQ/exec';
@@ -183,7 +183,7 @@ export const ACCOUNT_TYPES = [
 
 export const HUB_KEYS = ['home', 'daily', 'plan', 'forecast', 'insights'];
 export const PLAN_SUBS = ['expenses', 'income', 'paychecks'];
-export const FORECAST_SUBS = ['cashflow', 'calendar', 'debts', 'accounts'];
+export const FORECAST_SUBS = ['cashflow', 'calendar', 'goals', 'debts', 'accounts'];
 
 /* Maps legacy v1 flat tab names to v2/v3 5-hub + sub-tab routes */
 export const LEGACY_TAB_MAP = {
@@ -196,6 +196,7 @@ export const LEGACY_TAB_MAP = {
   plan: { hub: 'plan' },
   calendar: { hub: 'forecast', sub: 'calendar' },
   cashflow: { hub: 'forecast', sub: 'cashflow' },
+  goals: { hub: 'forecast', sub: 'goals' },
   debts: { hub: 'forecast', sub: 'debts' },
   accounts: { hub: 'forecast', sub: 'accounts' },
   forecast: { hub: 'forecast' },

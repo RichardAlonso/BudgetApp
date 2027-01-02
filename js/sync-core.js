@@ -133,3 +133,43 @@ export function applyProfile(S, data = {}) {
 export function hasRealData(S) {
   return !S.example && Object.values(S.months || {}).some((m) => keepMonth(m));
 }
+
+/* Human-readable diff between current month data and an older cloud snapshot before restoring */
+export function diffMonthSnapshots(currentM, snapM) {
+  const cur = currentM || {};
+  const snap = snapM || {};
+  const bySid = (arr) => new Map((arr || []).map((e) => [e.sid, e]));
+  const curE = bySid(cur.expenses);
+  const snapE = bySid(snap.expenses);
+  const addedExp = [];
+  const removedExp = [];
+  const changedExp = [];
+
+  for (const [sid, se] of snapE) {
+    const ce = curE.get(sid);
+    if (!ce) addedExp.push(se.name || sid);
+    else if (+ce.amount !== +se.amount || !!ce.paid !== !!se.paid || (ce.actual ?? null) !== (se.actual ?? null)) {
+      changedExp.push({ name: se.name || ce.name || sid, from: +ce.amount || 0, to: +se.amount || 0, paidChanged: !!ce.paid !== !!se.paid });
+    }
+  }
+  for (const [sid, ce] of curE) {
+    if (!snapE.has(sid)) removedExp.push(ce.name || sid);
+  }
+
+  const netDaily = (m) => Math.round(((m.daily || []).reduce((s, x) => s + (x.refund ? -1 : 1) * (+x.amt || 0), 0)) * 100) / 100;
+  const curD = (cur.daily || []).length;
+  const snapD = (snap.daily || []).length;
+  const curI = (cur.incomes || []).length;
+  const snapI = (snap.incomes || []).length;
+
+  return {
+    addedExp,
+    removedExp,
+    changedExp,
+    dailyCountDelta: snapD - curD,
+    dailyAmtDelta: Math.round((netDaily(snap) - netDaily(cur)) * 100) / 100,
+    incomeCountDelta: snapI - curI,
+    same: !addedExp.length && !removedExp.length && !changedExp.length && snapD === curD && snapI === curI && Math.abs(netDaily(snap) - netDaily(cur)) < 0.005,
+  };
+}
+

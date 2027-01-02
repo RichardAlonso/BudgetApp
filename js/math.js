@@ -1,6 +1,6 @@
 /* Pure financial math engine — zero DOM dependencies so it can be unit-tested directly in Node */
 import { ACCOUNT_TYPES, CAT_COL, DAY, DCAT_BUCKETS, DCAT_DEF, DEFAULT_BUCKETS } from './constants.js';
-import { addM, addMonthsDate, dim, ds, getCurrentMonthKey, getToday, getTodayUTC, kp, mdiff, mk, pd, r2, wDate, kShort, L } from './i18n.js';
+import { addM, addMonthsDate, dim, ds, getCurrentMonthKey, getToday, getTodayStr, getTodayUTC, kp, mdiff, mk, pd, r2, wDate, kShort, L } from './i18n.js';
 
 export const blankMonth = () => ({ incomes: [], expenses: [], alloc: {}, over: {}, daily: [] });
 export const getMonth = (S, k) => S.months[k] || blankMonth();
@@ -1354,3 +1354,157 @@ export function weeklyRecap(S, now = getToday()) {
     billsPaid,
   };
 }
+
+/* ---------- v4.3: Couples split settlement, What-If cashflow simulator, account spend & recurring quick-logs ---------- */
+export function partnerSplit(S, k, mySharePct = 50, meTag = null) {
+  const m = getMonth(S, k);
+  const by = {};
+  for (const x of m.daily || []) {
+    if (!x.by) continue;
+    by[x.by] = r2((by[x.by] || 0) + signedAmt(x));
+  }
+  const tags = Object.keys(by).filter((t) => Math.abs(by[t]) > 0.004);
+  if (!tags.length) return null;
+  const pct = Math.max(0, Math.min(100, +mySharePct || 50));
+  const primary = meTag && (meTag in by || tags.length === 1) ? meTag : tags[0];
+  const partner = tags.find((t) => t !== primary) || null;
+  const mine = r2(by[primary] || 0);
+  const theirs = r2(tags.filter((t) => t !== primary).reduce((s, t) => s + by[t], 0));
+  const total = r2(mine + theirs);
+  const myTarget = r2((total * pct) / 100);
+  const diff = r2(mine - myTarget); // > 0 => partner owes primary; < 0 => primary owes partner
+  return {
+    primary,
+    partner,
+    tags,
+    by,
+    mine,
+    theirs,
+    total,
+    mySharePct: pct,
+    myTarget,
+    owed: r2(Math.abs(diff)),
+    direction: Math.abs(diff) < 0.01 ? 'even' : diff > 0 ? 'to_me' : 'to_partner',
+  };
+}
+
+/* Non-mutating Cash Flow "What-If" simulator */
+export function simulateCashflow(S, k, start, scenario = {}, memo = {}) {
+  const base = cashflow(S, k, start, memo);
+  const incD = r2(+scenario.incomeDelta || 0);
+  const expD = r2(+scenario.expenseDelta || 0);
+  const oneAmt = r2(Math.max(0, +scenario.oneTimeAmt || 0));
+  const [y, mo] = kp(k);
+  const lastDay = dim(y, mo);
+  const oneDay = Math.max(1, Math.min(lastDay, Math.round(+scenario.oneTimeDay || 15)));
+  const hasChange = Math.abs(incD) > 0.004 || Math.abs(expD) > 0.004 || oneAmt > 0.004;
+  if (!hasChange) {
+    return { base, sim: base, lowDelta: 0, endDelta: 0, hasChange: false };
+  }
+  const cloneS = {
+    settings: S.settings,
+    months: {
+      ...S.months,
+      [k]: JSON.parse(JSON.stringify(getMonth(S, k))),
+    },
+  };
+  const m = cloneS.months[k];
+  if (Math.abs(incD) > 0.004) {
+    const firstInc = m.incomes.find((i) => +i.amount > 0);
+    if (firstInc) {
+      // Scale total monthly income cleanly by adding a synthetic adjustment on the 1st (or first paycheck day)
+      const day = Math.min(lastDay, Math.max(1, +firstInc.day1 || (pd(firstInc.date) ? new Date(pd(firstInc.date)).getUTCDate() : 1)));
+      if (incD > 0) {
+        m.incomes.push({ sid: '__wf_inc', name: 'What-if income', amount: incD, freq: 'one_time', date: ds(Date.UTC(y, mo, day)), recurring: false });
+      } else {
+        m.daily.push({ id: '__wf_inc_cut', date: ds(Date.UTC(y, mo, day)), amt: -incD, cat: 'other', note: 'What-if income cut' });
+      }
+    } else if (incD > 0) {
+      m.incomes.push({ sid: '__wf_inc', name: 'What-if income', amount: incD, freq: 'one_time', date: ds(Date.UTC(y, mo, 1)), recurring: false });
+    } else {
+      m.daily.push({ id: '__wf_inc_cut', date: ds(Date.UTC(y, mo, 1)), amt: -incD, cat: 'other', note: 'What-if income cut' });
+    }
+  }
+  if (Math.abs(expD) > 0.004) {
+    if (expD > 0) {
+      m.daily.push({ id: '__wf_exp', date: ds(Date.UTC(y, mo, 1)), amt: expD, cat: 'other', note: 'What-if expense' });
+    } else {
+      m.daily.push({ id: '__wf_exp_save', date: ds(Date.UTC(y, mo, 1)), amt: -expD, cat: 'other', refund: true, note: 'What-if savings' });
+    }
+  }
+  if (oneAmt > 0.004) {
+    m.daily.push({ id: '__wf_once', date: ds(Date.UTC(y, mo, oneDay)), amt: oneAmt, cat: 'other', note: 'What-if one-time' });
+  }
+  const sim = cashflow(cloneS, k, start, {});
+  return {
+    base,
+    sim,
+    lowDelta: r2(sim.low.v - base.low.v),
+    endDelta: r2(sim.end - base.end),
+    hasChange: true,
+  };
+}
+
+/* Current month's spending tagged per account (daily + expenses) */
+export function accountSpendMap(S, k, memo = {}) {
+  const out = {};
+  const add = (accId, amt) => {
+    if (!accId) return;
+    const cur = out[accId] || (out[accId] = { sum: 0, n: 0 });
+    cur.sum = r2(cur.sum + amt);
+    cur.n += 1;
+  };
+  const m = getMonth(S, k);
+  for (const x of m.daily || []) {
+    if (x.acc) add(x.acc, signedAmt(x));
+  }
+  for (const e of m.expenses || []) {
+    if (!e.acc) continue;
+    const v = actv(S, e, k, memo);
+    if (v != null && Math.abs(v) > 0.004) add(e.acc, v);
+  }
+  return out;
+}
+
+/* Scheduled recurring daily favorites that are due on or before today and not yet logged for this occurrence */
+export function dueRecurringFavs(S, k, now = getToday()) {
+  const favs = (S.settings?.favs || []).filter((f) => f && (f.recurFreq === 'monthly' || f.recurFreq === 'weekly') && +f.amt > 0);
+  if (!favs.length) return [];
+  const [y, mo] = kp(k);
+  const lastDay = dim(y, mo);
+  const todayStr = getTodayStr(now);
+  if (todayStr.slice(0, 7) < k) return []; // future month
+  const capDay = todayStr.slice(0, 7) === k ? now.getDate() : lastDay;
+  const daily = getMonth(S, k).daily || [];
+  const out = [];
+
+  for (const f of favs) {
+    let targetDate = null;
+    if (f.recurFreq === 'monthly') {
+      const d = Math.max(1, Math.min(lastDay, Math.round(+f.recurDay || 1)));
+      if (d > capDay) continue;
+      targetDate = ds(Date.UTC(y, mo, d));
+    } else if (f.recurFreq === 'weekly') {
+      const wd = Math.max(0, Math.min(6, Math.round(+f.recurDay || 0)));
+      // Most recent occurrence of weekday `wd` on or before capDay in this month
+      for (let d = capDay; d >= 1; d--) {
+        if (new Date(Date.UTC(y, mo, d)).getUTCDay() === wd) {
+          targetDate = ds(Date.UTC(y, mo, d));
+          break;
+        }
+      }
+      if (!targetDate) continue;
+    }
+    const already = daily.some((x) => {
+      if (x.favId && x.favId === f.id && x.date === targetDate) return true;
+      const sameAmt = Math.abs((+x.amt || 0) - (+f.amt || 0)) < 0.01;
+      const sameCat = x.cat === f.cat;
+      const sameNote = (x.note || '').trim().toLowerCase() === (f.note || f.label || '').trim().toLowerCase();
+      if (f.recurFreq === 'monthly') return sameAmt && sameCat && sameNote;
+      return x.date === targetDate && sameAmt && sameCat;
+    });
+    if (!already) out.push({ fav: f, date: targetDate });
+  }
+  return out;
+}
+

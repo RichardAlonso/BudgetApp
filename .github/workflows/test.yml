@@ -41,3 +41,23 @@ jobs:
           console.log('SW CORE verified:', disk.length, 'JS/CSS assets precached.');
           "
 
+  e2e:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright Chromium (ephemeral, zero repo deps)
+        run: |
+          mkdir -p /tmp/pw && cd /tmp/pw
+          npm init -y >/dev/null
+          npm install --no-fund --no-audit playwright
+          npx playwright install chromium --with-deps
+      - name: Run headless Chromium E2E & CSP smoke test
+        env:
+          NODE_PATH: /tmp/pw/node_modules
+        run: node tests/e2e.mjs
+
+

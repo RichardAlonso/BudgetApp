@@ -143,6 +143,7 @@ export function expenseModal(sid, cat) {
           <label>${L('Saved before', 'Ahorrado antes de')} ${esc(kLabel(cur))}<input name="goalSaved" type="number" step="0.01" min="0" value="${esc(curGoalBeforeMonth)}" placeholder="0.00"></label>
         </div>
       </div>
+      ${(S.settings.accounts || []).length ? `<label>${L('Account / Card', 'Cuenta / Tarjeta')} <span class="hint">${L('optional', 'opcional')}</span><select name="acc"><option value="">${L('None', 'Ninguna')}</option>${S.settings.accounts.map((a) => `<option value="${esc(a.id)}"${it.acc === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>` : ''}
       <label>${L('Notes', 'Notas')} <span class="hint">${L('optional', 'opcional')}</span><input name="notes" maxlength="200" value="${esc(it.notes)}"></label>
       ${rcField()}
       ${later ? `<p class="note">${L('Changes apply to this month and the later months you’ve already planned.', 'Los cambios se aplican a este mes y a los meses siguientes que ya planificaste.')}</p>` : ''}
@@ -238,6 +239,7 @@ export function expenseModal(sid, cat) {
           tags: [...tags].filter((t) => t && t !== c),
           ahead: freq === 'monthly' && f.ahead.checked,
           rollover: freq !== 'every_n_months' && !!f.rollover?.checked,
+          acc: f.acc && f.acc.value ? f.acc.value : null,
           debtBal: null, debtApr: null, debtAsOf: null, fundBal: null, fundAsOf: null,
         };
         if (goal) {

@@ -4,7 +4,7 @@ import {
   addM, ensureFontLoaded, esc, fm, getLang, kLabel, L, pluralWord, r2, uid,
 } from "../i18n.js";
 import {
-  dcName, dcOf, ensureMonth, evalAmountExpr, getMonth, limitState, lineName, linkSid, paychecks, planned, suggestCore, totals,
+  dcName, dcOf, ensureMonth, evalAmountExpr, getMonth, limitState, lineName, linkSid, paychecks, planned, snapshotNetWorth, suggestCore, totals,
 } from "../math.js";
 import { findDaily } from "../receipts.js";
 import { Store } from "../storage.js";
@@ -156,16 +156,29 @@ export function favRow(attr) {
   }).join('')}</div></div>`;
 }
 
-export function addDaily(date, amt, cat, note, rc, refund = false) {
+export function adjustAccountBalance(S, accId, signedExpenseAmt, k = Store.cur) {
+  if (!accId || !isFinite(signedExpenseAmt) || Math.abs(signedExpenseAmt) < 0.004) return;
+  const acc = (S.settings.accounts || []).find((a) => a.id === accId);
+  if (!acc) return;
+  const isLiab = acc.type === 'credit' || acc.type === 'loan';
+  acc.balance = r2(Math.max(0, (+acc.balance || 0) + (isLiab ? signedExpenseAmt : -signedExpenseAmt)));
+  acc.updatedAt = Date.now();
+  snapshotNetWorth(S, k);
+}
+
+export function addDaily(date, amt, cat, note, rc, refund = false, opts = {}) {
   const S = Store.S;
   const k = date.slice(0, 7);
   const before = limitState(S, k, cat, Store.memo);
   const x = { id: uid(), date, amt: r2(amt), cat, note: note || '' };
   if (refund) x.refund = true;
   if (rc && rc.length) x.rc = [...rc];
+  if (opts.acc) x.acc = opts.acc;
+  if (opts.favId) x.favId = opts.favId;
   if (isShared()) x.by = authorTag(); // who added it, shown to a partner sharing the budget
   Store.checkpoint();
   ensureMonth(S, k).daily.push(x);
+  if (opts.acc && opts.updateBal) adjustAccountBalance(S, opts.acc, refund ? -r2(amt) : r2(amt), k);
   S.settings.lastCat = cat;
   Store.commit();
   const dc = dcOf(S, cat);

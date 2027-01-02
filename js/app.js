@@ -10,23 +10,23 @@ import {
   kLabel, kp, L, mk, mName, pd, pluralWord, r2, sDate, setLocale,
 } from './i18n.js';
 import {
-  actv, asgOf, billsDueNow, calcStartBalFromToday, dcDef, dcName, debtStart, ensureMonth, expDates, getMonth, hasAny, hasData, monthlyAvg, netWorthSummary, newMilestones, payoff, planned, savingsGoals, snapshotNetWorth, suggestCore, totals,
+  actv, asgOf, billsDueNow, calcStartBalFromToday, cfStart, dcDef, dcName, debtStart, dueRecurringFavs, ensureMonth, expDates, getMonth, hasAny, hasData, monthlyAvg, netWorthSummary, newMilestones, payoff, planned, savingsGoals, snapshotNetWorth, suggestCore, totals,
 } from './math.js';
 import { rcGC, rcHydrate, rcSave, rcViewer } from './receipts.js';
 import { seed } from './seed.js';
 import { Store } from './storage.js';
 import { disconnectCharts, drawCF, drawNetWorth, drawSankey, wireMoneyBar, wireReportsChart } from './ui/charts.js';
 import {
-  accountModal, applyLook, assignLeftoverModal, assignModal, autoFillAvgModal, carryOver, catchUpModal, dailyModal, delDaily, expenseModal, incomeModal,
+  accountModal, addDaily, applyLook, assignLeftoverModal, assignModal, autoFillAvgModal, carryOver, catchUpModal, dailyModal, delDaily, expenseModal, incomeModal,
   linkText, logModal, makeFav, parseAmountField, registerSettingsHooks, settingsModal, useFav, wrapUpModal,
 } from './ui/forms.js';
-import { closeModal, openModal } from './ui/modal.js';
+import { closeModal, confirmDialog, openModal } from './ui/modal.js';
 import { wireCloudTrends } from './ui/cloud-reports.js';
 import { openAuth, openInstall, registerAuthHooks, shouldWelcome, showWelcome } from './ui/auth.js';
 import { hasPrompt, IN_APP, IOS, isHosted, isInstalled, MAC_SAFARI, onInstallChange, promptInstall } from './install.js';
 import { isOnboardingOpen, onboarding } from './ui/onboarding.js';
 import { DailyUI, vDaily, wireDaily } from './views/daily.js';
-import { BillCalUI, DebtSimUI, extraVals, getDebtRows, renderDebtSimSummary, vForecast, whatIf } from './views/forecast.js';
+import { BillCalUI, DebtSimUI, extraVals, getDebtRows, renderDebtSimSummary, renderWhatIfResult, vForecast, whatIf, WhatIfUI } from './views/forecast.js';
 import { vHome } from './views/home.js';
 import { InsightsUI, vInsights } from './views/insights.js';
 import { moveAlloc, PlanUI, vPlan } from './views/plan.js';
@@ -213,6 +213,9 @@ function renderBanners() {
       : L('You haven’t saved a backup file yet.', 'Todavía no has guardado una copia de seguridad.');
     parts.push(`<div class="banner info" role="status"><div class="wrap"><p><b>💾 ${msg}</b> ${L('Your budget lives only on this device — save a backup copy so you never lose it.', 'Tu presupuesto vive solo en este dispositivo: guarda una copia para no perderlo nunca.')}</p><button class="btn small" data-act="backup-snooze">${L('Later', 'Más tarde')}</button><button class="btn small primary" data-act="save-backup">${L('Save backup', 'Guardar copia')}</button></div></div>`);
   }
+  if (Cloud.e2eeLocked) {
+    parts.unshift(`<div class="banner info" role="alert"><div class="wrap"><p><b>🔐 ${L('Encrypted budget locked', 'Presupuesto cifrado bloqueado')}</b> ${L('Enter your household passphrase in Settings → Account & sync to decrypt and sync.', 'Escribe la contraseña de tu hogar en Ajustes → Cuenta y sincronización para descifrar y sincronizar.')}</p><button class="btn small primary" data-act="open-cloud">${L('Unlock', 'Desbloquear')}</button></div></div>`);
+  }
   $('#banner').innerHTML = parts.join('');
 }
 
@@ -227,7 +230,8 @@ function updateSyncPill() {
     local: '📱 ' + L('Local', 'Local'),
     connecting: '⏳ ' + L('Connecting', 'Conectando'),
     syncing: '⏳ ' + L('Syncing', 'Sincronizando'),
-    synced: '☁️ ' + (isShared() ? L('Shared', 'Compartido') : L('Synced', 'Sincronizado')),
+    locked: '🔐 ' + L('Locked', 'Bloqueado'),
+    synced: '☁️ ' + (Cloud.e2ee ? '🔐 ' : '') + (isShared() ? L('Shared', 'Compartido') : L('Synced', 'Sincronizado')),
     offline: '📴 ' + L('Offline', 'Sin conexión'),
   }[state] || '📱 ' + L('Local', 'Local');
   sy.dataset.s = state;
@@ -673,7 +677,63 @@ document.addEventListener('click', (ev) => {
       break;
     case 'donlyrc': DailyUI.onlyRc = !DailyUI.onlyRc; render(); break;
     case 'dsearchall': DailyUI.searchAll = !DailyUI.searchAll; render(); break;
-    case 'dclear': DailyUI.q = ''; DailyUI.onlyRc = false; DailyUI.searchAll = false; DailyUI.calCat = ''; DailyUI.bulkIds.clear(); render(); break;
+    case 'dby': DailyUI.byFilter = DailyUI.byFilter === id ? '' : id; render(); break;
+    case 'dclear': DailyUI.q = ''; DailyUI.onlyRc = false; DailyUI.searchAll = false; DailyUI.calCat = ''; DailyUI.byFilter = ''; DailyUI.bulkIds.clear(); render(); break;
+    case 'log-recur': {
+      const fav = (Store.S.settings.favs || []).find((f) => f.id === id);
+      const dt = b.dataset.date || getTodayStr();
+      if (fav) addDaily(dt, fav.amt, fav.cat, fav.note, [], false, { favId: fav.id });
+      break;
+    }
+    case 'log-recur-all': {
+      const due = dueRecurringFavs(Store.S, Store.cur, getToday());
+      if (!due.length) break;
+      Store.checkpoint();
+      const target = ensureMonth(Store.S, Store.cur).daily;
+      for (const d of due) {
+        const x = { id: 'r' + Math.random().toString(36).slice(2, 10), date: d.date, amt: r2(d.fav.amt), cat: d.fav.cat, note: d.fav.note || '', favId: d.fav.id };
+        if (isShared() && Cloud.user) x.by = Cloud.user.id.slice(0, 8);
+        target.push(x);
+      }
+      Store.commit();
+      showToast(L('Logged {n} recurring {word}.', 'Se registraron {n} {word} recurrentes.', { n: due.length, word: pluralWord(due.length, 'entry') }), true);
+      break;
+    }
+    case 'wf-toggle': WhatIfUI.open = !WhatIfUI.open; render(); break;
+    case 'wf-preset':
+      if (id === 'inc-500') WhatIfUI.incomeDelta = '-500';
+      else if (id === 'exp+200') WhatIfUI.expenseDelta = '200';
+      else if (id === 'once1000') WhatIfUI.oneTimeAmt = '1000';
+      render();
+      break;
+    case 'wf-reset':
+      WhatIfUI.incomeDelta = ''; WhatIfUI.expenseDelta = ''; WhatIfUI.oneTimeAmt = ''; WhatIfUI.oneTimeDay = '15';
+      render();
+      break;
+    case 'mark-due-paid': {
+      const T = totals(Store.S, Store.cur, Store.memo);
+      const todayUTC = Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate());
+      const dueList = T.its.filter((it) => !it.virtual && !it.e.paid && it.dates.some((d) => d != null && d <= todayUTC));
+      if (!dueList.length) break;
+      confirmDialog({
+        title: L('Mark {n} due bills paid?', '¿Marcar {n} pagos vencidos como pagados?', { n: dueList.length }),
+        message: L('Marks each unpaid bill due on or before today as paid and fills in its planned amount if Actual is blank. You can undo this.', 'Marca cada pago vencido hasta hoy como pagado y rellena el monto previsto si Real está vacío. Puedes deshacerlo.'),
+        detail: dueList.slice(0, 5).map((it) => it.e.name).join(', ') + (dueList.length > 5 ? '…' : ''),
+        danger: false,
+        confirmLabel: L('Mark paid', 'Marcar pagados'),
+        onConfirm: () => {
+          Store.checkpoint();
+          for (const it of dueList) {
+            it.e.paid = true;
+            if (actv(Store.S, it.e, Store.cur, Store.memo) == null) it.e.actual = planned(Store.S, it.e, Store.cur, Store.memo);
+          }
+          Store.commit();
+          showToast(L('Marked {n} bills paid.', 'Se marcaron {n} pagos como pagados.', { n: dueList.length }), true);
+        },
+      });
+      break;
+    }
+    case 'open-cloud': settingsModal('cloud'); break;
     case 'dbulk-move': {
       const targetCat = document.getElementById('dbulkCat')?.value;
       if (!targetCat || !DailyUI.bulkIds.size) break;
@@ -879,6 +939,9 @@ $('#main').addEventListener('change', async (ev) => {
       DailyUI.bulkIds.clear();
     }
     render();
+  } else if (t.dataset.psplit != null) {
+    Store.S.settings.partnerSplit = Math.max(0, Math.min(100, Math.round(+t.value)));
+    Store.commit();
   } else if (t.dataset.startbal != null) {
     Store.checkpoint();
     m.startBal = t.value === '' ? null : r2(t.value);
@@ -914,7 +977,7 @@ $('#main').addEventListener('drop', (ev) => {
   moveAlloc(d.k, d.f, z.dataset.drop);
 });
 
-/* Delegated live inputs (Plan search, Daily search, & debt what-if) */
+/* Delegated live inputs (Plan search, Daily search, What-If cashflow, & debt what-if) */
 $('#main').addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.dataset.search != null) {
@@ -925,6 +988,15 @@ $('#main').addEventListener('input', (ev) => {
   if (t.dataset.dsearch != null) {
     DailyUI.q = t.value;
     render('search');
+    return;
+  }
+  if (t.dataset.wf != null) {
+    WhatIfUI[t.dataset.wf] = t.value;
+    const out = document.getElementById('wfOut');
+    if (out) {
+      const st = cfStart(Store.S, Store.cur, Store.memo, Store.cfMemo);
+      out.innerHTML = renderWhatIfResult(Store.S, Store.cur, st ? st.v : 0);
+    }
     return;
   }
   if (t.dataset.debtExtra != null) {
